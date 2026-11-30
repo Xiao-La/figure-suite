@@ -208,7 +208,18 @@
 
 .fs-help p { margin: 6px 0; line-height: 1.5; }
 
-.fs-help code { font-size: 0.92em; }
+.fs-help code {
+  /* set every colour here: some themes style all `code` (e.g. a fixed light
+   * background) and would hide the text in dark mode */
+  font-family: var(--font-monospace);
+  font-size: 0.92em;
+  line-height: inherit;
+  color: var(--text-normal);
+  background-color: var(--background-modifier-hover);
+  border: none;
+  border-radius: var(--radius-s);
+  padding: 0 3px;
+}
 
 .fs-help-ref {
   display: flex;
@@ -223,7 +234,9 @@
   gap: 12px;
 }
 
-.fs-help-syntax {
+.fs-help code.fs-help-syntax {
+  background-color: transparent;
+  padding: 0;
   white-space: pre-wrap;
   word-break: break-word;
   align-self: start;
@@ -262,6 +275,9 @@
 }
 
 .fs-help pre {
+  font-family: var(--font-monospace);
+  color: var(--text-normal);
+  border: none;
   font-size: 12px;
   line-height: 1.45;
   margin: 0;

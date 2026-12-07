@@ -421,6 +421,13 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
   check('layered: diamond DAG is symmetric', near(sym.get('r').cx, sym.get('c').cx, 0.01) && near(sym.get('a').cx + sym.get('b').cx, 2 * sym.get('r').cx, 0.01));
 }
 
+// the preview is shielded from theme rules like `svg * { rx: 0 }` (LaTeX theme)
+{
+  const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'styles.css'), 'utf8');
+  check('preview SVG ignores theme rules', /\.fs-paper svg \* \{ all: revert-layer; \}/.test(css));
+  check('reference code sets its own colours', /\.fs-help code \{[^}]*color: var\(--text-normal\)[^}]*background-color/.test(css));
+}
+
 // every example in the syntax reference renders cleanly, and both languages are filled in
 for (const sec of api.help) {
   check(`help ${sec.id} has both languages`, sec.title.en && sec.title.zh && sec.items.every((it) => (it.p ? it.p.en && it.p.zh : it.ref ? it.ref.every(([, d]) => d.en && d.zh) : it.note ? it.note.en && it.note.zh : true)));

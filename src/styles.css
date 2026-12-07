@@ -142,6 +142,12 @@
 
 .fs-paper svg { display: block; }
 
+/* The preview SVG sits in the page, so theme rules such as `svg * { rx: 0 }`
+ * (meant for icons) would reach it: an ellipse with rx 0 vanishes. Take every
+ * element of the figure back to its own attributes. Exports are unaffected
+ * (they render the SVG on its own). */
+.fs-paper svg * { all: revert-layer; }
+
 .fs-preview.fs-can-drag { cursor: grab; }
 
 .fs-preview.fs-dragging { cursor: grabbing; }

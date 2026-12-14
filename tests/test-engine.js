@@ -444,4 +444,15 @@ check('helpText has every example', api.help.every((sec) => sec.items.every((it)
 check('helpText has no backticks', !ref.includes('`'));
 check('helpText zh', api.helpText('zh').includes('## 基础'));
 
+// SVG → PNG export of saved figures: size comes from the file itself
+{
+  const res = api.renderFigure('list\n  1 2 3', {}, { embedSource: true });
+  const size = api.svgSize(`<?xml version="1.0" encoding="UTF-8"?>\n${res.svg}`);
+  check('svgSize of a figure', size && Math.abs(size.width - res.width) < 0.01 && Math.abs(size.height - res.height) < 0.01, JSON.stringify(size));
+  check('svgSize viewBox only', JSON.stringify(api.svgSize('<svg viewBox="0 0 120 40">')) === '{"width":120,"height":40}');
+  check('svgSize width + viewBox', JSON.stringify(api.svgSize('<svg width="60px" viewBox="0 0 120 40">')) === '{"width":60,"height":20}');
+  check('svgSize percent → viewBox', JSON.stringify(api.svgSize("<svg width='100%' height='100%' viewBox='0,0,30,10'>")) === '{"width":30,"height":10}');
+  check('svgSize none', api.svgSize('<svg xmlns="http://www.w3.org/2000/svg">') === null);
+}
+
 finish();

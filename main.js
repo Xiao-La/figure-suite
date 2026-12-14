@@ -5602,6 +5602,7 @@ const HELP = [
           ['PNG 2×', { en: 'pixel density: sharper, not bigger — the link keeps the 1× width', zh: '像素密度：更清晰但不变大——链接里写的是 1× 宽度' }],
           ['Copy PNG / SVG', { en: 'to the clipboard', zh: '复制到剪贴板' }],
           ['Save file', { en: 'save to the attachment folder and copy the embed link', zh: '存到附件目录并复制嵌入链接' }],
+          ['Copy as PNG', { en: 'right-click an SVG figure in a note: copy it as PNG, or “Save PNG copy” next to it', zh: '在笔记里右键 SVG 图：复制为 PNG，或「Save PNG copy」在旁边另存一份 PNG' }],
         ],
       },
       { p: { en: 'The source is stored inside every PNG/SVG it makes. To change a figure later, hover it in the note and click the pencil (or right-click its link → Edit figure, or run “Edit figure at cursor”). Update overwrites the file and keeps the links.', zh: '源码保存在生成的 PNG/SVG 里。以后要修改：鼠标移到笔记里的图上点铅笔图标（或右键图片链接 → Edit figure，或运行「Edit figure at cursor」）。Update 会原地覆盖文件，链接不变。' } },
@@ -5790,6 +5791,38 @@ function svgToPng(svg, width, height, scale) {
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not rasterise the SVG')); };
     img.src = url;
   });
+}
+
+/** Width and height (CSS px) of an SVG document: its width/height, else its viewBox. */
+function svgSize(text) {
+  const tag = (String(text).match(/<svg\b[^>]*>/) || [''])[0];
+  const attr = (name) => { const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`)); return m ? m[1].trim() : null; };
+  const px = (v) => (v != null && /^[\d.]+(px)?$/.test(v) ? parseFloat(v) : NaN);
+  let width = px(attr('width'));
+  let height = px(attr('height'));
+  const vb = (attr('viewBox') || '').split(/[\s,]+/).map(Number);
+  if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+    if (!(width > 0) && !(height > 0)) { width = vb[2]; height = vb[3]; }
+    else if (!(width > 0)) width = height * vb[2] / vb[3];
+    else if (!(height > 0)) height = width * vb[3] / vb[2];
+  }
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/**
+ * PNG of a saved SVG file at `scale`. A figure's source goes along, so the PNG
+ * can be edited with Figure Suite as well.
+ */
+async function svgFileToPng(bytes, scale) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const text = new TextDecoder().decode(u8);
+  const size = svgSize(text);
+  if (!size) throw new Error('this SVG has no width, height or viewBox');
+  const k = Math.max(1, num(scale, 2));
+  let png = await svgToPng(text, size.width, size.height, k);
+  const source = extractSource(u8, 'svg');
+  if (source != null) png = pngWithSource(png, source, k);
+  return { bytes: png, width: size.width, height: size.height, ext: 'png', scale: k };
 }
 
 /** Bytes for a format: { bytes, width (CSS px), height, ext }. */
@@ -6464,14 +6497,38 @@ class FigureSuitePlugin extends Plugin {
       },
     });
 
+    // SVG figures can still go out as PNG (chat apps, Word, Pandoc)
+    const svgAtCursor = (checking, editor, view, run) => {
+      const hit = this.embedAtCursor(editor, view.file);
+      const ok = !!hit && hit.file.extension === 'svg';
+      if (!checking && ok) run(hit.file);
+      return ok;
+    };
+    this.addCommand({
+      id: 'copy-figure-as-png',
+      name: 'Copy figure at cursor as PNG',
+      editorCheckCallback: (checking, editor, view) => svgAtCursor(checking, editor, view, (f) => this.copyAsPng(f)),
+    });
+    this.addCommand({
+      id: 'save-figure-as-png',
+      name: 'Save PNG copy of figure at cursor',
+      editorCheckCallback: (checking, editor, view) => svgAtCursor(checking, editor, view, (f) => this.savePngCopy(f)),
+    });
+
     this.registerEvent(this.app.workspace.on('editor-menu', (menu, editor, view) => {
       const hit = this.embedAtCursor(editor, view.file);
-      if (hit) menu.addItem((item) => item.setTitle('Edit figure').setIcon('shapes').onClick(() => this.openEdit(hit.file)));
-      else menu.addItem((item) => item.setTitle('Insert figure…').setIcon('shapes').onClick(() => this.openNew()));
+      if (hit) {
+        menu.addItem((item) => item.setTitle('Edit figure').setIcon('shapes').onClick(() => this.openEdit(hit.file)));
+        if (hit.file.extension === 'svg') menu.addItem((item) => item.setTitle('Copy figure as PNG').setIcon('copy').onClick(() => this.copyAsPng(hit.file)));
+      } else menu.addItem((item) => item.setTitle('Insert figure…').setIcon('shapes').onClick(() => this.openNew()));
     }));
+    // also the menu of an image in a note (right-click the picture), the file list, and links
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
       if (!(file instanceof TFile) || !['png', 'svg'].includes(file.extension)) return;
       menu.addItem((item) => item.setTitle('Edit with Figure Suite').setIcon('shapes').onClick(() => this.openEdit(file)));
+      if (file.extension !== 'svg') return;
+      menu.addItem((item) => item.setTitle('Copy as PNG').setIcon('copy').onClick(() => this.copyAsPng(file)));
+      menu.addItem((item) => item.setTitle('Save PNG copy').setIcon('image-down').onClick(() => this.savePngCopy(file)));
     }));
 
     // hover "Edit" button on embedded figures (reading view and live preview)
@@ -6509,6 +6566,43 @@ class FigureSuitePlugin extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+  }
+
+  /** data.json changed on disk (sync, or edited by hand): pick it up without a reload. */
+  async onExternalSettingsChange() {
+    await this.loadSettings();
+  }
+
+  /* ---------- SVG → PNG ---------- */
+
+  async pngOf(file) {
+    return svgFileToPng(new Uint8Array(await this.app.vault.readBinary(file)), this.settings.pngScale);
+  }
+
+  async copyAsPng(file) {
+    try {
+      const out = await this.pngOf(file);
+      await copyPng(out.bytes);
+      new Notice(`Copied ${file.name} as PNG (${out.scale}×)`);
+    } catch (err) {
+      console.error(err);
+      new Notice(`Could not copy ${file.name} as PNG: ${err.message || err}`);
+    }
+  }
+
+  /** Save "<name>.png" next to the SVG (or "<name> 1.png", … if taken). */
+  async savePngCopy(file) {
+    try {
+      const out = await this.pngOf(file);
+      const dir = file.parent && file.parent.path !== '/' ? `${file.parent.path}/` : '';
+      let path = `${dir}${file.basename}.png`;
+      for (let i = 1; this.app.vault.getAbstractFileByPath(path); i++) path = `${dir}${file.basename} ${i}.png`;
+      const saved = await this.app.vault.createBinary(path, out.bytes.buffer.slice(out.bytes.byteOffset, out.bytes.byteOffset + out.bytes.byteLength));
+      new Notice(`Saved ${saved.path} (${out.scale}×)`);
+    } catch (err) {
+      console.error(err);
+      new Notice(`Could not save a PNG copy of ${file.name}: ${err.message || err}`);
+    }
   }
 
   async saveSettings() {
@@ -6747,9 +6841,9 @@ class FigureSettingTab extends PluginSettingTab {
     const save = () => this.plugin.saveSettings();
     containerEl.empty();
     new Setting(containerEl).setName('Export').setHeading();
-    new Setting(containerEl).setName('Default format').setDesc('Format for new figures. PNG works everywhere (PDF export, Pandoc); SVG stays sharp at any zoom.')
+    new Setting(containerEl).setName('Default format').setDesc('Format for new figures. SVG stays sharp at any zoom and in PDF export; PNG works everywhere (Pandoc, Word, chat apps). An SVG figure can still be copied or saved as PNG from its right-click menu.')
       .addDropdown((d) => d.addOptions({ png: 'PNG', svg: 'SVG' }).setValue(s.format).onChange((v) => { s.format = v; save(); }));
-    new Setting(containerEl).setName('PNG resolution').setDesc('Pixel density of PNG exports. Inserted links get the 1× width so the figure keeps its size in the note.')
+    new Setting(containerEl).setName('PNG resolution').setDesc('Pixel density of PNG exports, including “Copy as PNG” of SVG figures. Inserted links get the 1× width so the figure keeps its size in the note.')
       .addDropdown((d) => d.addOptions({ 1: '1×', 2: '2×', 3: '3×', 4: '4×' }).setValue(String(s.pngScale)).onChange((v) => { s.pngScale = Number(v); save(); }));
     new Setting(containerEl).setName('Appearance').setHeading();
     new Setting(containerEl).setName('Background').setDesc('White reads well in dark themes too; transparent blends into light notes.')

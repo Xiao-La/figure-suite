@@ -21,6 +21,7 @@
 - 底部：文件名、格式（PNG/SVG）、PNG 倍率；`Copy PNG`、`Copy SVG`、`Save file`（只存附件并复制嵌入链接）、`Insert`（存到附件目录，在光标处单独一行插入 `![[x.png|宽度]]`）。没有打开的笔记编辑器时（例如阅读视图），主按钮变成 `Save & copy link`。`Cmd/Ctrl+Enter` = 主按钮。
 - 有未保存内容时按 Esc / 点关闭，会先弹出确认条：继续编辑 / 关闭（内容留作草稿）/ 直接保存。
 - **再编辑**：鼠标移到笔记里的图上，右上角出现铅笔图标（编辑模式下合并在 Obsidian 自带的图片按钮里；阅读模式是「Edit」按钮）；或者光标放在图片链接那一行运行「Edit figure at cursor」/ 右键「Edit figure」；文件列表里右键 png/svg 也有「Edit with Figure Suite」。保存时原地覆盖文件；所有引用这张图、且宽度还是旧的 1× 宽度的链接会改成新宽度（手动改过的宽度不动）。
+- **SVG 转 PNG**：SVG 图在导出 PDF 时是矢量的，最清晰；要发到 Word、Pandoc、聊天软件等不认 SVG 的地方时，在笔记里右键这张图选「Copy as PNG」（复制到剪贴板）或「Save PNG copy」（在 SVG 旁边另存一份 .png），也可以运行命令「Copy figure at cursor as PNG」。倍率用设置里的 PNG 倍率，PNG 里同样保存源码，可以继续编辑。
 
 编辑器：Tab / Shift+Tab 缩进，回车保持缩进（在块头行回车自动缩进两格），`Cmd/Ctrl+/` 注释/取消注释选中行。
 

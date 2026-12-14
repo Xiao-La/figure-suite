@@ -348,6 +348,7 @@ const HELP = [
           ['PNG 2×', { en: 'pixel density: sharper, not bigger — the link keeps the 1× width', zh: '像素密度：更清晰但不变大——链接里写的是 1× 宽度' }],
           ['Copy PNG / SVG', { en: 'to the clipboard', zh: '复制到剪贴板' }],
           ['Save file', { en: 'save to the attachment folder and copy the embed link', zh: '存到附件目录并复制嵌入链接' }],
+          ['Copy as PNG', { en: 'right-click an SVG figure in a note: copy it as PNG, or “Save PNG copy” next to it', zh: '在笔记里右键 SVG 图：复制为 PNG，或「Save PNG copy」在旁边另存一份 PNG' }],
         ],
       },
       { p: { en: 'The source is stored inside every PNG/SVG it makes. To change a figure later, hover it in the note and click the pencil (or right-click its link → Edit figure, or run “Edit figure at cursor”). Update overwrites the file and keeps the links.', zh: '源码保存在生成的 PNG/SVG 里。以后要修改：鼠标移到笔记里的图上点铅笔图标（或右键图片链接 → Edit figure，或运行「Edit figure at cursor」）。Update 会原地覆盖文件，链接不变。' } },

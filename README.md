@@ -16,7 +16,7 @@ Draw figures for algorithms, data structures and theoretical computer science fr
 - **Arrows between blocks.** `link P[2] -> L[1]` points from an array cell to a list node, a table cell to a frame, a B-tree leaf to the next.
 - **Automatic layout.** Trees use a tidy layout, and graphs can be layered, force-directed, circular, in a grid or in a row. You can also place nodes yourself, or drag them in the preview and the coordinates are written back to the source.
 - **TeX-quality labels**: `x_1`, `n^2`, `\frac{n}{2}`, `\alpha`, `\le`, `\vdash`, `\subseteq`, `\oplus`, `\hat{x}`, `NIL` in small caps, all in Computer Modern. The fonts are built into the plugin, so the preview, PNG and SVG look the same on every machine.
-- **Export** to a PNG at 1–4× resolution or an SVG, to the clipboard, or straight into the note. Inserted links carry the 1× width, so high-resolution images keep their size.
+- **Export** to a PNG at 1–4× resolution or an SVG, to the clipboard, or straight into the note. Inserted links carry the 1× width, so high-resolution images keep their size. SVG figures stay sharp in PDF export, and you can still right-click one in a note to **Copy as PNG** or **Save PNG copy** for apps that don't take SVG.
 - **Re-editable.** Hover over a figure in a note and click the pencil icon to reopen it. **Update** overwrites the file in place and keeps the links working.
 - **Helpful editor.**
   - 41 starter templates and a searchable built-in syntax reference (English and 中文) whose examples you can insert with one click.
@@ -40,6 +40,7 @@ Draw figures for algorithms, data structures and theoretical computer science fr
 
 3. Press **Insert** (or `Mod+Enter`). The figure is saved to your attachment folder and embedded at the cursor.
 4. To change it later, hover over the image and click the pencil icon. You can also right-click the link and choose **Edit figure**, or run **Edit figure at cursor**.
+5. Need a PNG of an SVG figure (for Word, Pandoc or a chat app)? Right-click the image and choose **Copy as PNG** or **Save PNG copy**, or run **Copy figure at cursor as PNG**. It uses the PNG resolution from the settings and keeps the source, so the PNG can be edited too.
 
 Open **Syntax help** (the `?` button in the panel) for the full reference with examples.
 

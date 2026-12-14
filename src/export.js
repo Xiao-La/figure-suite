@@ -161,6 +161,38 @@ function svgToPng(svg, width, height, scale) {
   });
 }
 
+/** Width and height (CSS px) of an SVG document: its width/height, else its viewBox. */
+function svgSize(text) {
+  const tag = (String(text).match(/<svg\b[^>]*>/) || [''])[0];
+  const attr = (name) => { const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`)); return m ? m[1].trim() : null; };
+  const px = (v) => (v != null && /^[\d.]+(px)?$/.test(v) ? parseFloat(v) : NaN);
+  let width = px(attr('width'));
+  let height = px(attr('height'));
+  const vb = (attr('viewBox') || '').split(/[\s,]+/).map(Number);
+  if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+    if (!(width > 0) && !(height > 0)) { width = vb[2]; height = vb[3]; }
+    else if (!(width > 0)) width = height * vb[2] / vb[3];
+    else if (!(height > 0)) height = width * vb[3] / vb[2];
+  }
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/**
+ * PNG of a saved SVG file at `scale`. A figure's source goes along, so the PNG
+ * can be edited with Figure Suite as well.
+ */
+async function svgFileToPng(bytes, scale) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const text = new TextDecoder().decode(u8);
+  const size = svgSize(text);
+  if (!size) throw new Error('this SVG has no width, height or viewBox');
+  const k = Math.max(1, num(scale, 2));
+  let png = await svgToPng(text, size.width, size.height, k);
+  const source = extractSource(u8, 'svg');
+  if (source != null) png = pngWithSource(png, source, k);
+  return { bytes: png, width: size.width, height: size.height, ext: 'png', scale: k };
+}
+
 /** Bytes for a format: { bytes, width (CSS px), height, ext }. */
 async function exportFigure(source, format, settings) {
   const res = renderFigure(source, settings, { embedSource: format === 'svg' && settings.embedSource !== false });

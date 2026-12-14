@@ -355,3 +355,22 @@ const HELP = [
     ],
   },
 ];
+
+/**
+ * The reference as plain text, for other plugins (Vision Paste puts it in its
+ * prompt so a model can write figure source). lang: 'en' or 'zh'.
+ */
+function helpText(lang = 'en') {
+  const t = (o) => (o && (o[lang] || o.en)) || '';
+  const out = [];
+  for (const section of HELP) {
+    out.push(`## ${t(section.title)}`);
+    for (const item of section.items) {
+      if (item.p) out.push(t(item.p).replace(/`/g, ''));
+      if (item.ex) out.push(`Example${item.note ? ` (${t(item.note)})` : ''}:\n${item.ex.split('\n').map((l) => `    ${l}`).join('\n')}`);
+      if (item.ref) out.push(item.ref.map(([syntax, desc]) => `- ${syntax} : ${t(desc).replace(/`/g, '')}`).join('\n'));
+    }
+    out.push('');
+  }
+  return out.join('\n').trim();
+}

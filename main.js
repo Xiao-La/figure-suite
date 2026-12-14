@@ -5610,6 +5610,25 @@ const HELP = [
   },
 ];
 
+/**
+ * The reference as plain text, for other plugins (Vision Paste puts it in its
+ * prompt so a model can write figure source). lang: 'en' or 'zh'.
+ */
+function helpText(lang = 'en') {
+  const t = (o) => (o && (o[lang] || o.en)) || '';
+  const out = [];
+  for (const section of HELP) {
+    out.push(`## ${t(section.title)}`);
+    for (const item of section.items) {
+      if (item.p) out.push(t(item.p).replace(/`/g, ''));
+      if (item.ex) out.push(`Example${item.note ? ` (${t(item.note)})` : ''}:\n${item.ex.split('\n').map((l) => `    ${l}`).join('\n')}`);
+      if (item.ref) out.push(item.ref.map(([syntax, desc]) => `- ${syntax} : ${t(desc).replace(/`/g, '')}`).join('\n'));
+    }
+    out.push('');
+  }
+  return out.join('\n').trim();
+}
+
 /*
  * Figure Suite — export: SVG → PNG, figure source embedded in PNG / SVG so
  * images can be reopened for editing, clipboard helpers.
@@ -6463,6 +6482,29 @@ class FigureSuitePlugin extends Plugin {
     }));
 
     this.addSettingTab(new FigureSettingTab(this.app, this));
+
+    /*
+     * Public API for other plugins, e.g. Vision Paste's "paste image as figure":
+     *   app.plugins.getPlugin('figure-suite').api
+     * Bump `version` only for incompatible changes.
+     */
+    this.api = {
+      version: 1,
+      /** The syntax reference as plain text ('en' or 'zh'). */
+      syntaxReference: (lang = 'en') => helpText(lang),
+      /** Check a source without showing anything: resolves to [{ line, msg, warn }]. */
+      check: async (source) => {
+        await this.loadFonts();
+        return renderFigure(String(source || ''), this.renderSettings()).errors;
+      },
+      /** Open the figure panel with this source; Insert puts the figure at the cursor of the active note. */
+      open: async (source) => {
+        const target = this.activeTarget();
+        if (!(await this.ready())) return false;
+        new FigureModal(this, { source: String(source || ''), target }).open();
+        return true;
+      },
+    };
   }
 
   async loadSettings() {

@@ -437,4 +437,11 @@ for (const sec of api.help) {
   }
 }
 
+// plain-text reference for other plugins
+const ref = api.helpText('en');
+check('helpText lists every section', api.help.every((sec) => ref.includes(`## ${sec.title.en}`)));
+check('helpText has every example', api.help.every((sec) => sec.items.every((it) => !it.ex || ref.includes(it.ex.split('\n')[0]))));
+check('helpText has no backticks', !ref.includes('`'));
+check('helpText zh', api.helpText('zh').includes('## 基础'));
+
 finish();

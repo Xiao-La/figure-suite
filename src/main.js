@@ -53,6 +53,29 @@ class FigureSuitePlugin extends Plugin {
     }));
 
     this.addSettingTab(new FigureSettingTab(this.app, this));
+
+    /*
+     * Public API for other plugins, e.g. Vision Paste's "paste image as figure":
+     *   app.plugins.getPlugin('figure-suite').api
+     * Bump `version` only for incompatible changes.
+     */
+    this.api = {
+      version: 1,
+      /** The syntax reference as plain text ('en' or 'zh'). */
+      syntaxReference: (lang = 'en') => helpText(lang),
+      /** Check a source without showing anything: resolves to [{ line, msg, warn }]. */
+      check: async (source) => {
+        await this.loadFonts();
+        return renderFigure(String(source || ''), this.renderSettings()).errors;
+      },
+      /** Open the figure panel with this source; Insert puts the figure at the cursor of the active note. */
+      open: async (source) => {
+        const target = this.activeTarget();
+        if (!(await this.ready())) return false;
+        new FigureModal(this, { source: String(source || ''), target }).open();
+        return true;
+      },
+    };
   }
 
   async loadSettings() {

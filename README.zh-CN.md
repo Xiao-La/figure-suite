@@ -262,6 +262,12 @@ node tests/test-engine.js # 解析、标签、所有模板和速查示例、拖�
 - 图的自动布局是起点：复杂的图拖一下结点最快。
 - 字体里没有的字符（如中文）用系统衬线字体，SVG 在别的机器上可能换字体；PNG 不受影响。
 
+## 从截图生成
+
+装了 [Vision Paste](https://community.obsidian.md/plugins/vision-paste) 插件后，复制课本或课件里一张图的截图，执行它的 **Paste clipboard image as figure**：视觉模型写出图的源码，然后打开本插件的编辑面板，核对后即可插入。Figure Suite 本身仍然不联网；图片发给的是你在 Vision Paste 里配置的模型。
+
+其他插件也可以通过 `app.plugins.getPlugin('figure-suite').api`（1.2.0 起）做同样的事：`version`（目前为 1，只在不兼容时增加）、`syntaxReference(lang)`（纯文本语法手册，`'en'` 或 `'zh'`）、`check(source)`（返回问题列表 `[{ line, msg, warn }]`）、`open(source)`（用这段源码打开面板，Insert 插入到当前笔记光标处）。
+
 ## 许可
 
 MIT（见 [LICENSE](LICENSE)）。内嵌的 CMU Serif 字体（Donald E. Knuth 的 Computer Modern，Andrey V. Panov 转换）使用 SIL Open Font License 1.1（见 [fonts/OFL.txt](fonts/OFL.txt)）。

@@ -118,6 +118,19 @@ The in-app reference lists every option.
 - **Characters missing from Computer Modern** (for example CJK, and the letters of `\mathbb` and `\mathcal`) fall back to the system serif font. That font isn't embedded in SVG exports, so an SVG may look different on another machine; PNG is unaffected.
 - Automatic graph layouts are a starting point; for complex graphs, dragging a few nodes is the quickest fix.
 
+## From a screenshot
+
+With the [Vision Paste](https://community.obsidian.md/plugins/vision-paste) plugin, copy a screenshot of a figure from a textbook or slides and run its **Paste clipboard image as figure** command: a vision model writes the figure source and this panel opens with it, ready to check and insert. Figure Suite itself still makes no network requests; the image goes to the model you configure in Vision Paste.
+
+Other plugins can do the same through `app.plugins.getPlugin('figure-suite').api` (since 1.2.0):
+
+| Member | |
+|---|---|
+| `version` | `1`; raised only for incompatible changes |
+| `syntaxReference(lang)` | the syntax reference as plain text, `'en'` or `'zh'` |
+| `check(source)` | resolves to the problems in a source, `[{ line, msg, warn }]` |
+| `open(source)` | opens the panel with a source; **Insert** puts the figure at the cursor of the active note |
+
 ## Development
 
 The plugin is plain JavaScript with no dependencies. `build.py` concatenates `src/` into `main.js`, and `tools/subset-fonts.js` subsets the fonts into `src/fontdata.js`.

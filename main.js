@@ -884,6 +884,12 @@ function strokeOf(name, fallback = '#000000') {
   return fallback;
 }
 
+/** Colour of a highlight band: strong enough to be seen, light enough for a black line on top. */
+const BANDS = {
+  lightblue: '#93cfec', blue: '#8db3e2', orange: '#f2ad73', red: '#f0a0a6', green: '#9ed4b2', gray: '#a8a8a8', grey: '#a8a8a8', light: '#cfcfcf', shade: '#bdbdbd', purple: '#c3afe0', black: '#8c8c8c', dark: '#8c8c8c',
+};
+const bandOf = (name) => BANDS[name] || colorOf(name, 'lightblue').fill;
+
 function luminance(hex) {
   let h = hex.slice(1);
   if (h.length <= 4) h = [...h].map((c) => c + c).join('');
@@ -1090,7 +1096,7 @@ const HEADER_FLAGS = {
   table: ['index', 'brackets', 'matrix'],
   tree: [],
   graph: ['directed', 'undirected', 'digraph', 'hasse'],
-  list: ['double', 'doubly', 'single', 'singly'],
+  list: ['double', 'doubly', 'single', 'singly', 'set'],
   chains: ['double', 'doubly', 'single', 'singly'],
   plot: ['grid'],
   seq: ['dots', 'time', 'boxes', 'noboxes'],
@@ -1108,7 +1114,7 @@ const KNOWN_OPTS = {
   table: ['start', 'index', 'brackets', 'matrix', 'grid', 'w', 'h', 'fill', 'uniform', 'size', 'id'],
   tree: ['r', 'levelgap', 'sibgap', 'shape', 'fill', 'arrows', 'trifill', 'size', 'id'],
   graph: ['layout', 'dir', 'unit', 'r', 'shape', 'fill', 'spread', 'cols', 'directed', 'undirected', 'hasse', 'size', 'id'],
-  list: ['double', 'single', 'singly', 'fields', 'w', 'h', 'gap', 'fill', 'size', 'id'],
+  list: ['double', 'single', 'singly', 'set', 'fields', 'w', 'h', 'gap', 'fill', 'size', 'id'],
   chains: ['double', 'single', 'singly', 'start', 'w', 'slot', 'h', 'fill', 'slotfill', 'size', 'id'],
   plot: ['x', 'y', 'w', 'h', 'xlabel', 'ylabel', 'ticks', 'grid', 'size', 'id'],
   seq: ['dir', 'step', 'gap', 'delay', 'dots', 'time', 'boxes', 'noboxes', 'size', 'id'],
@@ -1179,7 +1185,7 @@ const DIRECTIVES = {
   array: ['shade', 'ptr', 'span', 'bar', 'arc', 'index', 'values', 'color'],
   table: ['shade', 'cols', 'rows', 'arrow', 'path', 'color'],
   tree: ['level', 'shade', 'color'],
-  graph: ['group', 'rank', 'shade', 'color'],
+  graph: ['group', 'rank', 'shade', 'color', 'curve'],
   list: ['shade', 'names', 'color'],
   chains: ['shade', 'color'],
   plot: ['points', 'bars', 'xticks', 'yticks', 'hline', 'vline'],
@@ -1377,6 +1383,14 @@ function parsePoint(text) {
 }
 
 const isColor = (word) => !!word && (word in COLORS || /^#[0-9a-f]{3,8}$/i.test(word));
+
+/** The colour of `hl` / `hl=colour` (null when absent); unknown colours are reported. */
+function highlightOf(opts, flags, line, errors) {
+  if (opts.hl == null) return flags.has('hl') ? 'lightblue' : null;
+  if (isColor(opts.hl)) return opts.hl;
+  errors.push({ line, msg: `hl=${opts.hl}: unknown colour`, warn: true });
+  return 'lightblue';
+}
 
 /** "label@color" → { label, color } */
 function splitColor(token) {
@@ -1860,6 +1874,7 @@ function layoutList(block, ctx, errors) {
       if (!(namesAt >= 1 && namesAt <= nodes.length)) errors.push({ line: d.line, msg: `names: node ${toks[0]} is outside 1..${nodes.length}`, warn: true });
     }
   }
+  if (truthy(o.set)) return layoutSetList(name, nodes, (k) => nodes[k].color || shade.get(k + 1) || o.fill, block, ctx);
   const fieldNames = (o.fields || (doubly ? 'prev,key,next' : 'key,next')).split(',').map((s) => s.trim());
   const fw = num(o.w, 0) || Math.max(size * 1.75, ...nodes.map((nd) => labelSize(nd.label, size).w + size * 0.7));
   const h = num(o.h, 0) || size * 1.75;
@@ -1906,6 +1921,69 @@ function layoutList(block, ctx, errors) {
       rec.label(`\\textit{${fname}}`, cx + spread * 1.5, -size * 1.6, size);
     });
   }
+  return rec.done();
+}
+
+/**
+ * `list S set`: the linked-list representation of a set (CLRS, disjoint sets):
+ * an object with head and tail, three-part nodes, every node points back to it.
+ */
+function layoutSetList(name, nodes, fillAt, block, ctx) {
+  const { size, lw } = ctx;
+  const o = block.opts;
+  const rec = new Rec();
+  const fw = num(o.w, 0) || Math.max(size * 1.6, ...nodes.map((nd) => labelSize(nd.label, size).w + size * 0.6));
+  const h = num(o.h, 0) || size * 1.3;
+  const gap = num(o.gap, 0) || fw * 1.15;
+  const obj = fillFor('shade', ctx, 'list');
+  const lh = Math.max(h, size * 1.45);
+  const textW = Math.max(...['head', 'tail'].map((t) => labelSize(`\\textit{${t}}`, size).w));
+  const pad = size * 0.4;
+  const slot = size * 0.95;
+  const n = nodes.length;
+  // the back pointers come down on the object side by side, the first node's nearest to the list
+  const lane = size * 0.42;
+  const objW = Math.max(textW + slot + pad * 3, lane * (n + 1));
+  const objH = lh * 2;
+  // node cells, top to bottom: pointer to the set, element, next; `next` is level with head
+  const objY = h * 2.5 - lh / 2;
+  const objB = objY + objH;
+  rec.rect(0, objY, objW, objH, obj.fill, { width: lw });
+  const slotX = objW - pad - slot;
+  ['head', 'tail'].forEach((t, k) => {
+    const cy = objY + (k + 0.5) * lh;
+    rec.labelAt(`\\textit{${t}}`, slotX - pad, cy, size, 'r');
+    rec.rect(slotX, cy - slot / 2, slot, slot, '#ffffff', { width: lw });
+    if (!n) rec.line(slotX + slot * 0.2, cy + slot * 0.3, slotX + slot * 0.8, cy - slot * 0.3, { width: lw });
+  });
+  if (name) rec.labelAt(name, -size * 0.4, objB - lh / 2, size, 'r');
+  rec.anchor('head', { kind: 'rect', cx: slotX + slot / 2, cy: objY + lh / 2, hw: slot / 2, hh: slot / 2 });
+  rec.anchor('tail', { kind: 'rect', cx: slotX + slot / 2, cy: objY + lh * 1.5, hw: slot / 2, hh: slot / 2 });
+  if (!n) return rec.done();
+  const x0 = objW + gap * 1.2;
+  const starts = nodes.map((_, k) => x0 + k * (fw + gap));
+  const nextY = h * 2.5;
+  nodes.forEach((nd, k) => {
+    const fill = fillAt(k);
+    const col = fillFor(fill, ctx, 'list');
+    const x = starts[k];
+    for (let r = 0; r < 3; r++) rec.rect(x, r * h, fw, h, col.fill, { width: lw });
+    rec.label(nd.label, x + fw / 2, h * 1.5, size, col.text);
+    if (k === n - 1) rec.line(x + fw * 0.3, h * 2.75, x + fw * 0.7, h * 2.25, { width: lw, color: col.text });
+    rec.anchor(k + 1, { kind: 'rect', cx: x + fw / 2, cy: h * 1.5, hw: fw / 2, hh: h * 1.5 });
+    const from = k ? starts[k - 1] + fw / 2 : slotX + slot / 2;
+    rec.connector(from, nextY, x, nextY, { end: true, width: lw });
+    if (k) pointerStub(rec, from, starts[k - 1] + fw, nextY, fillAt(k - 1), ctx);
+    // back pointer: up from the top cell, over the nodes before it, down onto the object
+    const top = -size * 0.55 - k * lane;
+    const tx = objW - lane * (k + 1);
+    rec.poly([[x + fw / 2, h / 2], [x + fw / 2, top], [tx, top], [tx, objY]], { width: lw });
+    if (col.text === '#ffffff') rec.line(x + fw / 2, h / 2, x + fw / 2, 0, { width: lw, color: '#ffffff' });
+  });
+  const tailY = Math.max(objY + lh * 1.5, h * 3 + size * 0.5);
+  const lastX = starts[n - 1] + fw / 2;
+  const t0 = [slotX + slot / 2, objY + lh * 1.5];
+  rec.poly(tailY - t0[1] < 1 ? [t0, [lastX, t0[1]], [lastX, h * 3]] : [t0, [objW + gap * 0.4, t0[1]], [objW + gap * 0.4, tailY], [lastX, tailY], [lastX, h * 3]], { width: lw });
   return rec.done();
 }
 
@@ -2032,8 +2110,8 @@ function layoutSpace(block) {
  */
 
 const TREE_SHAPES = ['circle', 'box', 'tri', 'none', 'point', 'nil', 'keys', 'ellipse'];
-const TREE_FLAGS = ['circle', 'box', 'tri', 'triangle', 'none', 'point', 'ellipse', 'thick', 'bold', 'dashed', 'noedge', 'loop', 'double', 'gray-edge'];
-const TREE_KEYS = ['left', 'right', 'above', 'below', 'edge', 'ecolor', 'fill', 'h', 'w'];
+const TREE_FLAGS = ['circle', 'box', 'tri', 'triangle', 'none', 'point', 'ellipse', 'thick', 'bold', 'dashed', 'noedge', 'loop', 'double', 'gray-edge', 'hl'];
+const TREE_KEYS = ['left', 'right', 'above', 'below', 'edge', 'ecolor', 'fill', 'h', 'w', 'hl'];
 
 function parseTreeNodes(block, errors) {
   const roots = [];
@@ -2061,6 +2139,7 @@ function parseTreeNodes(block, errors) {
     for (const k of Object.keys(args.opts)) {
       if (!TREE_KEYS.includes(k)) errors.push({ line: entry.line, msg: `Unknown option "${k}=" on tree node (options: ${TREE_KEYS.join(', ')})`, warn: true });
     }
+    node.hl = highlightOf(args.opts, node.flags, entry.line, errors);
     if (!node.shape) node.shape = TREE_SHAPES.find((s) => node.flags.has(s)) || block.opts.shape || 'circle';
     if (node.shape === 'triangle' || node.flags.has('triangle')) node.shape = 'tri';
     node.fill = args.opts.fill || [...node.flags].find((f) => isColor(f)) || (at.label ? at.color : null) || null;
@@ -2206,7 +2285,9 @@ function layoutTree(block, ctx, errors) {
 
   const arrows = o.arrows || 'none';
   const lw = ctx.lw;
-  // edges first (under nodes)
+  // highlight bands under all edges, edges under nodes
+  const bandAt = rec.ops.length;
+  const bands = new Rec();
   for (const n of all) {
     n.children.forEach((c, k) => {
       if (c.ghost || n.ghost) return;
@@ -2221,6 +2302,7 @@ function layoutTree(block, ctx, errors) {
         end: arrows === 'down',
         start: arrows === 'up',
       };
+      if (c.hl) bands.connector(from[0], from[1], to[0], to[1], { width: size * 0.55, color: bandOf(c.hl) });
       const res = connectorRec(rec, from, to, opts);
       const elabel = c.opts.edge;
       if (elabel && elabel !== 'none') {
@@ -2234,6 +2316,7 @@ function layoutTree(block, ctx, errors) {
       }
     });
   }
+  rec.ops.splice(bandAt, 0, ...bands.ops);
   // nodes
   for (const n of all) {
     if (n.ghost) continue;
@@ -2428,22 +2511,23 @@ function parseGraph(block, errors) {
       const words = [];
       args.pos.forEach((p, k) => {
         if (args.quoted.has(k)) words.push(p);
-        else if (['thick', 'bold', 'dashed', 'dotted', 'swap', 'inline', 'bend', 'straight', 'noarrow', 'arrow', 'above', 'below'].includes(p) || isColor(p)) flags.add(p);
+        else if (['thick', 'bold', 'dashed', 'dotted', 'swap', 'inline', 'bend', 'straight', 'noarrow', 'arrow', 'above', 'below', 'hl', 'wavy'].includes(p) || isColor(p)) flags.add(p);
         else words.push(p);
       });
       for (const k of Object.keys(args.opts)) {
-        if (!['bend', 'label', 'color', 'width', 'loop'].includes(k)) errors.push({ line: entry.line, msg: `Unknown edge option "${k}=" (options: bend, label, color, width, loop)`, warn: true });
+        if (!['bend', 'label', 'color', 'width', 'loop', 'hl'].includes(k)) errors.push({ line: entry.line, msg: `Unknown edge option "${k}=" (options: bend, label, color, width, loop, hl)`, warn: true });
       }
       if (args.opts.bend != null) checkNumber('bend', args.opts.bend, null, entry.line, errors);
       if (args.opts.width != null) checkNumber('width', args.opts.width, 0.1, entry.line, errors);
       if (args.opts.loop != null && !['above', 'below', 'left', 'right', 'top', 'bottom'].includes(args.opts.loop) && !Number.isFinite(Number(args.opts.loop))) errors.push({ line: entry.line, msg: `loop=${args.opts.loop}: expected above | below | left | right or an angle`, warn: true });
+      const hl = highlightOf(args.opts, flags, entry.line, errors);
       const label = args.opts.label ?? words.join(' ');
       for (let k = 0; k < ops.length; k++) {
         let a = getNode(chain[k], entry.line).id;
         let b = getNode(chain[k + 1], entry.line).id;
         const op = ops[k];
         if (op === '<-' || op === '>') [a, b] = [b, a];
-        edges.push({ from: a, to: b, op, label: k === ops.length - 1 || ops.length === 1 ? label : '', opts: args.opts, flags, line: entry.line });
+        edges.push({ from: a, to: b, op, label: k === ops.length - 1 || ops.length === 1 ? label : '', opts: args.opts, flags, hl, line: entry.line });
       }
       continue;
     }
@@ -2452,19 +2536,20 @@ function parseGraph(block, errors) {
     if (node.line) errors.push({ line: entry.line, msg: `Node "${node.id}" declared twice (line ${node.line})` });
     node.line = entry.line;
     for (const k of Object.keys(args.opts)) {
-      if (!['at', 'label', 'left', 'right', 'above', 'below', 'fill', 'r'].includes(k)) errors.push({ line: entry.line, msg: `Unknown node option "${k}=" (options: at, label, left, right, above, below, fill, r)`, warn: true });
+      if (!['at', 'label', 'left', 'right', 'above', 'below', 'fill', 'r', 'hl'].includes(k)) errors.push({ line: entry.line, msg: `Unknown node option "${k}=" (options: at, label, left, right, above, below, fill, r, hl)`, warn: true });
     }
     Object.assign(node.opts, args.opts);
     if (args.opts.r != null) checkNumber('r', args.opts.r, 1, entry.line, errors);
     args.pos.forEach((p, k) => {
       const pt = parsePoint(p);
       if (pt && !args.quoted.has(k)) node.pos = pt;
-      else if (!args.quoted.has(k) && (NODE_SHAPES.includes(p) || isColor(p) || ['start', 'thick'].includes(p))) node.flags.add(p);
+      else if (!args.quoted.has(k) && (NODE_SHAPES.includes(p) || isColor(p) || ['start', 'thick', 'hl'].includes(p))) node.flags.add(p);
       else {
         const at = splitColor(p);
         if (at.color && at.label) { node.label = at.label; node.flags.add(at.color); } else node.label = p;
       }
     });
+    node.hl = highlightOf(args.opts, node.flags, entry.line, errors);
     if (args.opts.at) {
       const pt = parsePoint(args.opts.at);
       if (pt) node.pos = pt; else errors.push({ line: entry.line, msg: `Bad position "${args.opts.at}" (use at=(x,y))` });
@@ -2472,6 +2557,123 @@ function parseGraph(block, errors) {
     if (args.opts.label != null) node.label = args.opts.label;
   }
   return { nodes, order, edges };
+}
+
+/**
+ * `curve: (x,y) (x,y) … [-> | <->] [style] [label]`: a smooth line through
+ * points (a cut, a path beside the graph). The ends may be node names.
+ */
+function parseCurve(d, g, errors) {
+  const c = { points: [], flags: new Set(), start: false, end: false, label: '' };
+  const toks = tokenize(d.rest);
+  const words = [];
+  toks.forEach((t) => {
+    const note = t.quoted ? null : t.text.match(/^(?:label|above|below|left|right)=(.*)$/);
+    const pt = t.quoted ? null : parsePoint(t.text);
+    if (pt) c.points.push({ at: pt });
+    else if (t.quoted) words.push(t.text);
+    else if (note) words.push(note[1]);
+    else if (t.text === '->') c.end = true;
+    else if (t.text === '<-') c.start = true;
+    else if (t.text === '<->') { c.start = true; c.end = true; } else if (t.text === '--') { /* plain line */ } else if (['thick', 'bold', 'dashed', 'dotted'].includes(t.text)) c.flags.add(t.text);
+    else if (isColor(t.text)) c.color = t.text;
+    else if (g.nodes.has(t.text)) c.points.push({ node: t.text });
+    else if (/^\(/.test(t.text)) errors.push({ line: d.line, msg: `curve: bad point "${t.text}"` });
+    else words.push(t.text);
+  });
+  if (toks.some((t) => t.quoted)) words.splice(0, words.length, ...words.filter((w) => w !== 'above' && w !== 'below')); // the side is found by itself
+  c.label = words.join(' ');
+  if (c.points.length < 2) {
+    errors.push({ line: d.line, msg: 'curve: needs at least 2 points like (0,1) (1,2)' });
+    return null;
+  }
+  return c;
+}
+
+/** Bézier segments [c1, c2, p] of a Catmull–Rom spline through `pts`. */
+function splineThrough(pts) {
+  const at = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
+  return pts.slice(1).map((p2, i) => {
+    const [p0, p1, p3] = [at(i - 1), at(i), at(i + 2)];
+    return [
+      [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6],
+      [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6],
+      p2,
+    ];
+  });
+}
+
+/** A wavy line (a path of any length) along the edge s–C–t; the ends stay straight for the arrow head. */
+function drawWavy(rec, s, C, t, opts, size) {
+  const at = (u) => [0, 1].map((i) => (C ? (1 - u) ** 2 * s[i] + 2 * u * (1 - u) * C[i] + u * u * t[i] : s[i] + u * (t[i] - s[i])));
+  const n = 120;
+  const base = Array.from({ length: n + 1 }, (_, k) => at(k / n));
+  let len = 0;
+  const run = base.map((p, k) => (k ? (len += Math.hypot(p[0] - base[k - 1][0], p[1] - base[k - 1][1])) : 0));
+  const pad = Math.min(len * 0.2, headLen() + 2);
+  const waves = Math.max(1, Math.round((len - 2 * pad) / (size * 1.5)));
+  const pts = base.map((p, k) => {
+    const v = (run[k] - pad) / (len - 2 * pad);
+    if (v <= 0 || v >= 1) return p;
+    const [a, b] = [base[Math.max(0, k - 1)], base[Math.min(n, k + 1)]];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const h = size * 0.2 * Math.sin(v * waves * 2 * Math.PI);
+    return [p[0] - ((b[1] - a[1]) / l) * h, p[1] + ((b[0] - a[0]) / l) * h];
+  });
+  const cut = headLen();
+  const body = pts.filter((_, k) => (!opts.end || run[k] <= len - cut) && (!opts.start || run[k] >= cut));
+  const a1 = Math.atan2(base[0][1] - base[6][1], base[0][0] - base[6][0]);
+  const a2 = Math.atan2(base[n][1] - base[n - 6][1], base[n][0] - base[n - 6][0]);
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  rec.raw((svg, dx, dy) => {
+    svg.push(`<path d="M${body.map((p) => `${n2(p[0] + dx)} ${n2(p[1] + dy)}`).join('L')}" fill="none" stroke="${opts.color}" stroke-width="${n2(opts.width)}"${opts.dash ? ` stroke-dasharray="${opts.dash}"` : ''} stroke-linejoin="round"/>`);
+    if (opts.end) svg.push(arrowHead(t[0] + dx, t[1] + dy, a2, 1, opts.color));
+    if (opts.start) svg.push(arrowHead(s[0] + dx, s[1] + dy, a1, 1, opts.color));
+  }, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+  return { mid: at(0.5) };
+}
+
+function drawCurve(rec, c, N, unit, size, lw) {
+  const pts = c.points.map((p) => (p.node ? [N.get(p.node).px, N.get(p.node).py] : [p.at[0] * unit, -p.at[1] * unit]));
+  // ends at a node stop at its border
+  const last = pts.length - 1;
+  const edgeOf = (k, towards) => (c.points[k].node ? boundary(N.get(c.points[k].node), towards[0], towards[1]) : pts[k]);
+  [pts[0], pts[last]] = [edgeOf(0, pts[1]), edgeOf(last, pts[last - 1])];
+  const segs = splineThrough(pts);
+  const cut = headLen();
+  const aim = (from, to) => Math.atan2(to[1] - from[1], to[0] - from[0]);
+  const a1 = aim(segs[0][0], pts[0]);
+  const a2 = aim(segs[last - 1][1], pts[last]);
+  const back = (p, a) => [p[0] - Math.cos(a) * cut, p[1] - Math.sin(a) * cut];
+  const from = c.start ? back(pts[0], a1) : pts[0];
+  const to = c.end ? back(pts[last], a2) : pts[last];
+  const color = strokeOf(c.color);
+  const width = c.flags.has('thick') || c.flags.has('bold') ? lw * 2.6 : lw;
+  const dash = c.flags.has('dashed') ? ' stroke-dasharray="5 3"' : c.flags.has('dotted') ? ' stroke-dasharray="1.5 2.5"' : '';
+  const all = [...pts, ...segs.flat()];
+  const xs = all.map((p) => p[0]);
+  const ys = all.map((p) => p[1]);
+  rec.raw((svg, dx, dy) => {
+    const P = (p) => `${n2(p[0] + dx)} ${n2(p[1] + dy)}`;
+    svg.push(`<path d="M${P(from)}${segs.map((s, k) => `C${P(s[0])} ${P(s[1])} ${P(k === last - 1 ? to : s[2])}`).join('')}" fill="none" stroke="${color}" stroke-width="${n2(width)}"${dash}/>`);
+    if (c.end) svg.push(arrowHead(pts[last][0] + dx, pts[last][1] + dy, a2, 1, color));
+    if (c.start) svg.push(arrowHead(pts[0][0] + dx, pts[0][1] + dy, a1, 1, color));
+  }, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+  if (!c.label) return;
+  // beside the middle of the curve, on its outer side
+  const m = labelSize(c.label, size * 0.9);
+  const k = Math.floor((last - 1) / 2);
+  const even = last % 2 === 0;
+  const p = pts[k];
+  const [q1, q2] = segs[k];
+  const q = pts[even ? k + 2 : k + 1];
+  const mid = even ? pts[k + 1] : [0, 1].map((i) => (p[i] + 3 * q1[i] + 3 * q2[i] + q[i]) / 8);
+  const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+  let nx = (q[1] - p[1]) / l;
+  let ny = (p[0] - q[0]) / l;
+  if (nx * (mid[0] - (pts[0][0] + pts[last][0]) / 2) + ny * (mid[1] - (pts[0][1] + pts[last][1]) / 2) < 0) { nx = -nx; ny = -ny; }
+  rec.label(c.label, mid[0] + nx * (Math.abs(nx) * m.w / 2 + 4), mid[1] + ny * (Math.abs(ny) * m.h / 2 + 4), size * 0.9);
 }
 
 /* ---------------- automatic layouts (unit coords, y up) ---------------- */
@@ -2797,6 +2999,18 @@ function convexHull(points) {
   return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
+/** Does the line between two nodes pass through the box (cx ± hw, cy ± hh)? */
+function crossesBox({ a, b }, cx, cy, hw, hh) {
+  let [lo, hi] = [0, 1];
+  for (const [p, d, c, h] of [[a.px, b.px - a.px, cx, hw], [a.py, b.py - a.py, cy, hh]]) {
+    if (Math.abs(d) < 1e-9) { if (Math.abs(p - c) > h) return false; continue; }
+    const [u, v] = [(c - h - p) / d, (c + h - p) / d];
+    lo = Math.max(lo, Math.min(u, v));
+    hi = Math.min(hi, Math.max(u, v));
+  }
+  return lo < hi;
+}
+
 /* ---------------- layout + draw ---------------- */
 
 function layoutGraph(block, ctx, errors) {
@@ -2922,6 +3136,7 @@ function layoutGraph(block, ctx, errors) {
   }
 
   const lw = ctx.lw;
+  const curves = block.directives.filter((q) => q.name === 'curve').map((d) => parseCurve(d, g, errors)).filter(Boolean);
   // groups (drawn first)
   for (const d of block.directives.filter((q) => q.name === 'group')) {
     const toks = tokenize(d.rest).map((t) => t.text);
@@ -2953,6 +3168,13 @@ function layoutGraph(block, ctx, errors) {
   N.forEach((nd) => { cx += nd.px; cy += nd.py; });
   cx /= N.size; cy /= N.size;
 
+  // highlight bands go under all edges
+  const bandAt = rec.ops.length;
+  const bands = new Rec();
+  const bandW = size * 0.55;
+  const placed = []; // edge labels so far, to keep them apart
+  const straight = g.edges.filter((e) => e.from !== e.to && !num(e.opts.bend, 0) && !e.flags.has('bend') && (pairs.get(pairKey(e.from, e.to)) === 1 || e.flags.has('straight')))
+    .map((e) => ({ e, a: N.get(e.from), b: N.get(e.to) }));
   for (const e of g.edges) {
     const a = N.get(e.from);
     const b = N.get(e.to);
@@ -3000,6 +3222,7 @@ function layoutGraph(block, ctx, errors) {
       const headA = Math.atan2(p2[1] - c2[1], p2[0] - c2[0]);
       const cut = headLen();
       const end = opts.end ? [p2[0] - Math.cos(headA) * cut, p2[1] - Math.sin(headA) * cut] : p2;
+      if (e.hl) bands.op((svg, dx, dy) => svg.push(`<path d="M${n2(p1[0] + dx)} ${n2(p1[1] + dy)}C${n2(c1[0] + dx)} ${n2(c1[1] + dy)} ${n2(c2[0] + dx)} ${n2(c2[1] + dy)} ${n2(p2[0] + dx)} ${n2(p2[1] + dy)}" fill="none" stroke="${bandOf(e.hl)}" stroke-width="${n2(bandW)}"/>`));
       rec.raw((svg, dx, dy) => {
         svg.push(`<path d="M${n2(p1[0] + dx)} ${n2(p1[1] + dy)}C${n2(c1[0] + dx)} ${n2(c1[1] + dy)} ${n2(c2[0] + dx)} ${n2(c2[1] + dy)} ${n2(end[0] + dx)} ${n2(end[1] + dy)}" fill="none" stroke="${opts.color}" stroke-width="${n2(opts.width)}"${opts.dash ? ` stroke-dasharray="${opts.dash}"` : ''}/>`);
         if (opts.end) svg.push(arrowHead(p2[0] + dx, p2[1] + dy, headA, 1, opts.color));
@@ -3083,13 +3306,9 @@ function layoutGraph(block, ctx, errors) {
       const cny = (t[0] - s[0]) / l2;
       bendParam = ((C[0] - mx) * cnx + (C[1] - my) * cny) / 2;
     }
-    const res = connectorRec(rec, s, t, { ...opts, bend: bendParam });
-    if (bendParam) {
-      const mx = (s[0] + t[0]) / 2;
-      const my = (s[1] + t[1]) / 2;
-      res.mid = [(s[0] + 2 * C[0] + t[0]) / 4, (s[1] + 2 * C[1] + t[1]) / 4];
-      void mx; void my;
-    }
+    if (e.hl) bands.connector(s[0], s[1], t[0], t[1], { width: bandW, color: bandOf(e.hl), bend: bendParam });
+    const res = e.flags.has('wavy') ? drawWavy(rec, s, angle ? C : null, t, opts, size) : connectorRec(rec, s, t, { ...opts, bend: bendParam });
+    if (bendParam) res.mid = [(s[0] + 2 * C[0] + t[0]) / 4, (s[1] + 2 * C[1] + t[1]) / 4];
     if (e.label) {
       const m = labelSize(e.label, lsize);
       if (e.flags.has('inline')) {
@@ -3106,11 +3325,22 @@ function layoutGraph(block, ctx, errors) {
           if (qx * vx + qy * vy < -1e-6 || (Math.abs(qx * vx + qy * vy) <= 1e-6 && qy > 0)) { qx = -qx; qy = -qy; }
         }
         if (e.flags.has('swap')) { qx = -qx; qy = -qy; }
-        const off = Math.abs(qx) * (m.w / 2) + Math.abs(qy) * (m.h / 2) + 3;
-        rec.label(e.label, res.mid[0] + qx * off, res.mid[1] + qy * off, lsize);
+        const off = Math.abs(qx) * (m.w / 2) + Math.abs(qy) * (m.h / 2) + 3 + (e.hl ? bandW / 2 : 0) + (e.flags.has('wavy') ? size * 0.2 : 0);
+        // two edges that cross in the middle would print their labels on top of each other:
+        // slide this one along its edge until it is clear of the labels so far and of other edges
+        const along = (u) => [0, 1].map((i) => (angle ? (1 - u) ** 2 * s[i] + 2 * u * (1 - u) * C[i] + u * u * t[i] : s[i] + u * (t[i] - s[i])));
+        const spot = (u) => { const p = u === 0.5 ? res.mid : along(u); return [p[0] + qx * off, p[1] + qy * off]; };
+        const free = ([x, y]) => placed.every((b) => Math.abs(b.x - x) >= (b.w + m.w) / 2 + size * 0.45 || Math.abs(b.y - y) >= (b.h + m.h) / 2 - 1)
+          && straight.every((f) => f.e === e || !crossesBox(f, x, y, m.w / 2, m.h / 2 - 1));
+        const [x, y] = [0.5, 0.36, 0.64, 0.27, 0.73].map(spot).find(free) || spot(0.5);
+        placed.push({ x, y, w: m.w, h: m.h });
+        rec.label(e.label, x, y, lsize);
       }
     }
   }
+
+  rec.ops.splice(bandAt, 0, ...bands.ops);
+  curves.forEach((c) => drawCurve(rec, c, N, unit, size, lw));
 
   // nodes
   for (const id of ids) {
@@ -3120,6 +3350,13 @@ function layoutGraph(block, ctx, errors) {
     const x = nd.px;
     const y = nd.py;
     const sw = nd.flags.has('thick') ? lw * 2.2 : lw;
+    if (nd.hl) {
+      // a ring around the node
+      const pad = size * 0.28;
+      const band = bandOf(nd.hl);
+      if (nd.shape === 'box') rec.rect(x - nd.hw - pad, y - nd.hh - pad, (nd.hw + pad) * 2, (nd.hh + pad) * 2, band, { stroke: null, rx: pad });
+      else rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(nd.hw + pad)}" ry="${n2(nd.hh + pad)}" fill="${band}"/>`), x - nd.hw - pad, y - nd.hh - pad, x + nd.hw + pad, y + nd.hh + pad);
+    }
     if (nd.shape === 'circle') {
       rec.raw((svg, dx, dy) => {
         svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(sw)}"/>`);
@@ -5396,6 +5633,7 @@ const HELP = [
           ['left= right= above= below=', { en: 'notes beside the node (balance factors, heap indices)', zh: '结点四周的注释（平衡因子、堆下标）' }],
           ['edge=0', { en: 'label on the edge from the parent', zh: '父边上的标签' }],
           ['thick dashed noedge ecolor=red', { en: 'style of the edge from the parent', zh: '父边的样式' }],
+          ['hl  hl=orange', { en: 'highlight band under the edge from the parent', zh: '父边下面垫一条色带' }],
           ['double loop', { en: 'double circle; self loop (set roots)', zh: '双圈；自环（集合的根）' }],
           ['level: 0 cn^2', { en: 'note at the right of a level (recursion trees)', zh: '某一层右侧的标注（递归树）' }],
           ['shade: 3 9 gray', { en: 'colour nodes by label', zh: '按标签给结点上色' }],
@@ -5419,6 +5657,8 @@ const HELP = [
           ['a -> b 10', { en: 'edge label (weight)', zh: '边标签（权重）' }],
           ['thick dashed dotted red', { en: 'edge style', zh: '边的样式' }],
           ['bend=20  swap  inline  straight', { en: 'curve (+ = left), label on the other side, label on the line, never auto-bend', zh: '弯曲（正数向左）、标签换边、标签压在线上、不自动弯开' }],
+          ['a -> b hl   a -- b hl=orange', { en: 'highlight band under the edge (tree edges, the current path); the line stays black. On a node line: a ring around the node', zh: '边下面垫一条色带（树边、当前路径），线本身仍是黑色；写在结点行上则是结点外的一圈' }],
+          ['a -> b wavy', { en: 'wavy line: a path of any length from a to b', zh: '波浪线：从 a 到 b 的一条任意长度的路径' }],
           ['x -> x loop=above', { en: 'self loop; side above|below|left|right or an angle (default: where there is room)', zh: '自环；方向 above|below|left|right 或角度（默认放在空位最大的一侧）' }],
           ['id (x,y) label shape colour', { en: 'node line: position in units, y up', zh: '结点行：坐标以单位计，y 向上' }],
           ['above= below= left= right=', { en: 'notes beside a node (d values, names)', zh: '结点四周的注释（d 值、名字）' }],
@@ -5426,6 +5666,7 @@ const HELP = [
           ['a@gray', { en: 'colour a node where it is mentioned', zh: '在出现处直接给结点上色' }],
           ['shade: a b gray', { en: 'colour several nodes', zh: '给多个结点上色' }],
           ['group: a b c [colour]', { en: 'shaded region around nodes (SCCs)', zh: '围住一组结点的色块（SCC）' }],
+          ['curve: (0,0) (1,1) (3,0) -> red "p"', { en: 'smooth line through points, for a cut or a path drawn beside the graph; arrow, style and label are optional, the ends may be node names', zh: '穿过若干点的光滑曲线，用来画割线或图旁边的路径；箭头、样式、标签可省略，两端可以写结点名' }],
           ['rank: a b', { en: 'same layer in the layered layout', zh: '分层布局里放在同一层' }],
           ['layout=auto', { en: 'manual if every node has a position, else layered (directed) or force (undirected)', zh: '所有结点都有坐标时手动；否则有向图分层、无向图力导向' }],
           ['layout=layered dir=right', { en: 'Sugiyama layers; dir=down|up|right|left', zh: '分层布局；dir=down|up|right|left' }],
@@ -5438,6 +5679,7 @@ const HELP = [
       { p: { en: 'Drag nodes in the preview: positions are written back as `(x,y)` (snaps to 0.1; hold Alt for free movement). One drag is one undo step.', zh: '可以在预览里拖动结点：坐标自动写回源码为 `(x,y)`（吸附到 0.1，按住 Alt 不吸附），一次拖动是一步撤销。' } },
       { ex: 'graph layout=line\n  0 -> 1 -> 2 -> 3 -> 4\n  0 -> 2 above\n  1 -> 3 below\n  2 -> 4 above', note: { en: 'chain with skip arcs (Fibonacci DP)', zh: '带跨越弧的链（斐波那契 DP）' } },
       { ex: 'graph hasse\n  1 < 2 < 4 < 12\n  1 < 3 < 6 < 12\n  2 < 6\n  1 < 12', note: { en: 'Hasse diagram: divisors of 12 (1 < 12 is implied and left out)', zh: 'Hasse 图：12 的因子（1 < 12 可由传递性推出，自动省略）' } },
+      { ex: 'graph\n  a (0,0) orange\n  b (1,1) orange\n  c (2.5,1) hl=orange\n  d (2.5,-0.6)\n  a -- b 4 hl\n  b -- c 8 hl=orange\n  c -- d 7\n  a -- d 9\n  curve: (-0.6,-0.4) (0.8,0.2) (1.7,1.5) (3,1.8) red', note: { en: 'highlighted edges and a cut (minimum spanning trees)', zh: '高亮的边与一条割线（最小生成树）' } },
       { ex: 'graph layout=circle\n  0 start\n  1\n  2\n  3 double\n  0 -> 1 a\n  1 -> 2 b\n  2 -> 3 a\n  1 -> 1 a\n  2 -> 0 b\n  0 -> 0 b', note: { en: 'finite automaton', zh: '有限自动机' } },
     ],
   },
@@ -5450,6 +5692,7 @@ const HELP = [
       {
         ref: [
           ['list L.head [double]', { en: 'name and singly/doubly linked', zh: '名字，单向或双向' }],
+          ['list S_1 set', { en: 'a set as a linked list: object with head and tail, every node points back to it (disjoint sets)', zh: '用链表表示的集合：带 head、tail 的集合对象，每个结点都指回它（并查集）' }],
           ['fields=prev,key,next', { en: 'field names used by names:', zh: 'names: 用的字段名' }],
           ['names: 2', { en: 'label the fields of node 2', zh: '在第 2 个结点上方标出字段名' }],
           ['w= h= gap=', { en: 'field size and gap between nodes', zh: '字段大小与结点间距' }],
@@ -5459,6 +5702,7 @@ const HELP = [
           ['shade: 2 [colour]', { en: 'colour nodes (list: positions, chains: keys)', zh: '给结点上色（list 按位置，chains 按关键字）' }],
         ],
       },
+      { ex: 'list S_1 set\n  f g d', note: { en: 'linked-list representation of the set {f, g, d}', zh: '集合 {f, g, d} 的链表表示' } },
       { ex: 'chains T\n  0:\n  1: k1 k4\n  2:\n  3: k5 k2 k7', note: { en: 'hash table with chaining', zh: '拉链法散列表' } },
     ],
   },
@@ -5498,6 +5742,7 @@ const HELP = [
           ['xticks: 1 4:n_0   yticks: …', { en: 'own tick positions; value:label', zh: '自定义刻度；值:标签' }],
           ['vline: 4 n_0   hline: 3 c dotted', { en: 'reference lines (dashed by default)', zh: '参考线（默认虚线）' }],
           ['bars: 1 2 1 4   points: (1,2) (3,5)', { en: 'bar chart (amortised cost), scattered points', zh: '柱形图（摊还代价）、散点' }],
+          ['points: (0,0) (4,8) (4,2) line "\\Phi_i"', { en: 'points joined by straight lines (measured data, potential functions)', zh: '用折线连起来的点（实测数据、势函数）' }],
           ['w= h=', { en: 'size of the plot area in px', zh: '绘图区宽高（像素）' }],
         ],
       },

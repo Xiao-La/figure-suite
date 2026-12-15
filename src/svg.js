@@ -45,6 +45,12 @@ function strokeOf(name, fallback = '#000000') {
   return fallback;
 }
 
+/** Colour of a highlight band: strong enough to be seen, light enough for a black line on top. */
+const BANDS = {
+  lightblue: '#93cfec', blue: '#8db3e2', orange: '#f2ad73', red: '#f0a0a6', green: '#9ed4b2', gray: '#a8a8a8', grey: '#a8a8a8', light: '#cfcfcf', shade: '#bdbdbd', purple: '#c3afe0', black: '#8c8c8c', dark: '#8c8c8c',
+};
+const bandOf = (name) => BANDS[name] || colorOf(name, 'lightblue').fill;
+
 function luminance(hex) {
   let h = hex.slice(1);
   if (h.length <= 4) h = [...h].map((c) => c + c).join('');

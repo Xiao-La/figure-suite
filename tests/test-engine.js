@@ -421,6 +421,29 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
   check('layered: diamond DAG is symmetric', near(sym.get('r').cx, sym.get('c').cx, 0.01) && near(sym.get('a').cx + sym.get('b').cx, 2 * sym.get('r').cx, 0.01));
 }
 
+// highlight bands, curves, wavy edges, sets as linked lists
+{
+  const clean = (name, src, re, n) => {
+    const r = R(src);
+    const hits = (r.svg.match(re) || []).length;
+    check(name, !r.errors.length && hits === n, `${hits} hits; ${r.errors.map((e) => e.msg).join('; ')}`);
+    return r;
+  };
+  const band = /stroke="#[0-9a-fA-F]+" stroke-width="(?:[6-9]|1\d)(?:\.\d+)?"/g;
+  clean('hl draws a band under an edge', 'graph\n  a (0,0)\n  b (2,0)\n  c (4,0)\n  a -> b 4 hl=gray\n  b -> c', band, 1);
+  clean('no band without hl', 'graph\n  a (0,0)\n  b (2,0)\n  a -> b 4', band, 0);
+  clean('hl on a tree child', 'tree\n  1\n    2 hl\n    3', band, 1);
+  check('hl with an unknown colour is reported', R('graph\n  a -> b hl=foo').errors.length === 1);
+  check('a curve needs two points', R('graph\n  a (0,0)\n  curve: (0,1)').errors.some((e) => /at least 2 points/.test(e.msg)));
+  check('a curve takes its label in several ways', ['"p"', 'above="p"', '"p" below'].every((l) => {
+    const r = R(`graph\n  a (0,0)\n  curve: (0,1) (1,2) (2,1) -> ${l}`);
+    return !r.errors.length && r.svg === R('graph\n  a (0,0)\n  curve: (0,1) (1,2) (2,1) -> "p"').svg;
+  }));
+  check('a wavy edge is not a straight one', !R('graph\n  a (0,0)\n  b (3,0)\n  a -> b wavy "p"').errors.length
+    && R('graph\n  a (0,0)\n  b (3,0)\n  a -> b wavy').svg.length > R('graph\n  a (0,0)\n  b (3,0)\n  a -> b').svg.length + 500);
+  check('a linked-list set renders', !R('list S_1 set\n  f g d').errors.length);
+}
+
 // the preview is shielded from theme rules like `svg * { rx: 0 }` (LaTeX theme)
 {
   const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'styles.css'), 'utf8');

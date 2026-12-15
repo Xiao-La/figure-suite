@@ -18,7 +18,7 @@ const HEADER_FLAGS = {
   table: ['index', 'brackets', 'matrix'],
   tree: [],
   graph: ['directed', 'undirected', 'digraph', 'hasse'],
-  list: ['double', 'doubly', 'single', 'singly'],
+  list: ['double', 'doubly', 'single', 'singly', 'set'],
   chains: ['double', 'doubly', 'single', 'singly'],
   plot: ['grid'],
   seq: ['dots', 'time', 'boxes', 'noboxes'],
@@ -36,7 +36,7 @@ const KNOWN_OPTS = {
   table: ['start', 'index', 'brackets', 'matrix', 'grid', 'w', 'h', 'fill', 'uniform', 'size', 'id'],
   tree: ['r', 'levelgap', 'sibgap', 'shape', 'fill', 'arrows', 'trifill', 'size', 'id'],
   graph: ['layout', 'dir', 'unit', 'r', 'shape', 'fill', 'spread', 'cols', 'directed', 'undirected', 'hasse', 'size', 'id'],
-  list: ['double', 'single', 'singly', 'fields', 'w', 'h', 'gap', 'fill', 'size', 'id'],
+  list: ['double', 'single', 'singly', 'set', 'fields', 'w', 'h', 'gap', 'fill', 'size', 'id'],
   chains: ['double', 'single', 'singly', 'start', 'w', 'slot', 'h', 'fill', 'slotfill', 'size', 'id'],
   plot: ['x', 'y', 'w', 'h', 'xlabel', 'ylabel', 'ticks', 'grid', 'size', 'id'],
   seq: ['dir', 'step', 'gap', 'delay', 'dots', 'time', 'boxes', 'noboxes', 'size', 'id'],
@@ -107,7 +107,7 @@ const DIRECTIVES = {
   array: ['shade', 'ptr', 'span', 'bar', 'arc', 'index', 'values', 'color'],
   table: ['shade', 'cols', 'rows', 'arrow', 'path', 'color'],
   tree: ['level', 'shade', 'color'],
-  graph: ['group', 'rank', 'shade', 'color'],
+  graph: ['group', 'rank', 'shade', 'color', 'curve'],
   list: ['shade', 'names', 'color'],
   chains: ['shade', 'color'],
   plot: ['points', 'bars', 'xticks', 'yticks', 'hline', 'vline'],
@@ -305,6 +305,14 @@ function parsePoint(text) {
 }
 
 const isColor = (word) => !!word && (word in COLORS || /^#[0-9a-f]{3,8}$/i.test(word));
+
+/** The colour of `hl` / `hl=colour` (null when absent); unknown colours are reported. */
+function highlightOf(opts, flags, line, errors) {
+  if (opts.hl == null) return flags.has('hl') ? 'lightblue' : null;
+  if (isColor(opts.hl)) return opts.hl;
+  errors.push({ line, msg: `hl=${opts.hl}: unknown colour`, warn: true });
+  return 'lightblue';
+}
 
 /** "label@color" → { label, color } */
 function splitColor(token) {

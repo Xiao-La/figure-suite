@@ -48,22 +48,23 @@ function parseGraph(block, errors) {
       const words = [];
       args.pos.forEach((p, k) => {
         if (args.quoted.has(k)) words.push(p);
-        else if (['thick', 'bold', 'dashed', 'dotted', 'swap', 'inline', 'bend', 'straight', 'noarrow', 'arrow', 'above', 'below'].includes(p) || isColor(p)) flags.add(p);
+        else if (['thick', 'bold', 'dashed', 'dotted', 'swap', 'inline', 'bend', 'straight', 'noarrow', 'arrow', 'above', 'below', 'hl', 'wavy'].includes(p) || isColor(p)) flags.add(p);
         else words.push(p);
       });
       for (const k of Object.keys(args.opts)) {
-        if (!['bend', 'label', 'color', 'width', 'loop'].includes(k)) errors.push({ line: entry.line, msg: `Unknown edge option "${k}=" (options: bend, label, color, width, loop)`, warn: true });
+        if (!['bend', 'label', 'color', 'width', 'loop', 'hl'].includes(k)) errors.push({ line: entry.line, msg: `Unknown edge option "${k}=" (options: bend, label, color, width, loop, hl)`, warn: true });
       }
       if (args.opts.bend != null) checkNumber('bend', args.opts.bend, null, entry.line, errors);
       if (args.opts.width != null) checkNumber('width', args.opts.width, 0.1, entry.line, errors);
       if (args.opts.loop != null && !['above', 'below', 'left', 'right', 'top', 'bottom'].includes(args.opts.loop) && !Number.isFinite(Number(args.opts.loop))) errors.push({ line: entry.line, msg: `loop=${args.opts.loop}: expected above | below | left | right or an angle`, warn: true });
+      const hl = highlightOf(args.opts, flags, entry.line, errors);
       const label = args.opts.label ?? words.join(' ');
       for (let k = 0; k < ops.length; k++) {
         let a = getNode(chain[k], entry.line).id;
         let b = getNode(chain[k + 1], entry.line).id;
         const op = ops[k];
         if (op === '<-' || op === '>') [a, b] = [b, a];
-        edges.push({ from: a, to: b, op, label: k === ops.length - 1 || ops.length === 1 ? label : '', opts: args.opts, flags, line: entry.line });
+        edges.push({ from: a, to: b, op, label: k === ops.length - 1 || ops.length === 1 ? label : '', opts: args.opts, flags, hl, line: entry.line });
       }
       continue;
     }
@@ -72,19 +73,20 @@ function parseGraph(block, errors) {
     if (node.line) errors.push({ line: entry.line, msg: `Node "${node.id}" declared twice (line ${node.line})` });
     node.line = entry.line;
     for (const k of Object.keys(args.opts)) {
-      if (!['at', 'label', 'left', 'right', 'above', 'below', 'fill', 'r'].includes(k)) errors.push({ line: entry.line, msg: `Unknown node option "${k}=" (options: at, label, left, right, above, below, fill, r)`, warn: true });
+      if (!['at', 'label', 'left', 'right', 'above', 'below', 'fill', 'r', 'hl'].includes(k)) errors.push({ line: entry.line, msg: `Unknown node option "${k}=" (options: at, label, left, right, above, below, fill, r, hl)`, warn: true });
     }
     Object.assign(node.opts, args.opts);
     if (args.opts.r != null) checkNumber('r', args.opts.r, 1, entry.line, errors);
     args.pos.forEach((p, k) => {
       const pt = parsePoint(p);
       if (pt && !args.quoted.has(k)) node.pos = pt;
-      else if (!args.quoted.has(k) && (NODE_SHAPES.includes(p) || isColor(p) || ['start', 'thick'].includes(p))) node.flags.add(p);
+      else if (!args.quoted.has(k) && (NODE_SHAPES.includes(p) || isColor(p) || ['start', 'thick', 'hl'].includes(p))) node.flags.add(p);
       else {
         const at = splitColor(p);
         if (at.color && at.label) { node.label = at.label; node.flags.add(at.color); } else node.label = p;
       }
     });
+    node.hl = highlightOf(args.opts, node.flags, entry.line, errors);
     if (args.opts.at) {
       const pt = parsePoint(args.opts.at);
       if (pt) node.pos = pt; else errors.push({ line: entry.line, msg: `Bad position "${args.opts.at}" (use at=(x,y))` });
@@ -92,6 +94,123 @@ function parseGraph(block, errors) {
     if (args.opts.label != null) node.label = args.opts.label;
   }
   return { nodes, order, edges };
+}
+
+/**
+ * `curve: (x,y) (x,y) … [-> | <->] [style] [label]`: a smooth line through
+ * points (a cut, a path beside the graph). The ends may be node names.
+ */
+function parseCurve(d, g, errors) {
+  const c = { points: [], flags: new Set(), start: false, end: false, label: '' };
+  const toks = tokenize(d.rest);
+  const words = [];
+  toks.forEach((t) => {
+    const note = t.quoted ? null : t.text.match(/^(?:label|above|below|left|right)=(.*)$/);
+    const pt = t.quoted ? null : parsePoint(t.text);
+    if (pt) c.points.push({ at: pt });
+    else if (t.quoted) words.push(t.text);
+    else if (note) words.push(note[1]);
+    else if (t.text === '->') c.end = true;
+    else if (t.text === '<-') c.start = true;
+    else if (t.text === '<->') { c.start = true; c.end = true; } else if (t.text === '--') { /* plain line */ } else if (['thick', 'bold', 'dashed', 'dotted'].includes(t.text)) c.flags.add(t.text);
+    else if (isColor(t.text)) c.color = t.text;
+    else if (g.nodes.has(t.text)) c.points.push({ node: t.text });
+    else if (/^\(/.test(t.text)) errors.push({ line: d.line, msg: `curve: bad point "${t.text}"` });
+    else words.push(t.text);
+  });
+  if (toks.some((t) => t.quoted)) words.splice(0, words.length, ...words.filter((w) => w !== 'above' && w !== 'below')); // the side is found by itself
+  c.label = words.join(' ');
+  if (c.points.length < 2) {
+    errors.push({ line: d.line, msg: 'curve: needs at least 2 points like (0,1) (1,2)' });
+    return null;
+  }
+  return c;
+}
+
+/** Bézier segments [c1, c2, p] of a Catmull–Rom spline through `pts`. */
+function splineThrough(pts) {
+  const at = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
+  return pts.slice(1).map((p2, i) => {
+    const [p0, p1, p3] = [at(i - 1), at(i), at(i + 2)];
+    return [
+      [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6],
+      [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6],
+      p2,
+    ];
+  });
+}
+
+/** A wavy line (a path of any length) along the edge s–C–t; the ends stay straight for the arrow head. */
+function drawWavy(rec, s, C, t, opts, size) {
+  const at = (u) => [0, 1].map((i) => (C ? (1 - u) ** 2 * s[i] + 2 * u * (1 - u) * C[i] + u * u * t[i] : s[i] + u * (t[i] - s[i])));
+  const n = 120;
+  const base = Array.from({ length: n + 1 }, (_, k) => at(k / n));
+  let len = 0;
+  const run = base.map((p, k) => (k ? (len += Math.hypot(p[0] - base[k - 1][0], p[1] - base[k - 1][1])) : 0));
+  const pad = Math.min(len * 0.2, headLen() + 2);
+  const waves = Math.max(1, Math.round((len - 2 * pad) / (size * 1.5)));
+  const pts = base.map((p, k) => {
+    const v = (run[k] - pad) / (len - 2 * pad);
+    if (v <= 0 || v >= 1) return p;
+    const [a, b] = [base[Math.max(0, k - 1)], base[Math.min(n, k + 1)]];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const h = size * 0.2 * Math.sin(v * waves * 2 * Math.PI);
+    return [p[0] - ((b[1] - a[1]) / l) * h, p[1] + ((b[0] - a[0]) / l) * h];
+  });
+  const cut = headLen();
+  const body = pts.filter((_, k) => (!opts.end || run[k] <= len - cut) && (!opts.start || run[k] >= cut));
+  const a1 = Math.atan2(base[0][1] - base[6][1], base[0][0] - base[6][0]);
+  const a2 = Math.atan2(base[n][1] - base[n - 6][1], base[n][0] - base[n - 6][0]);
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  rec.raw((svg, dx, dy) => {
+    svg.push(`<path d="M${body.map((p) => `${n2(p[0] + dx)} ${n2(p[1] + dy)}`).join('L')}" fill="none" stroke="${opts.color}" stroke-width="${n2(opts.width)}"${opts.dash ? ` stroke-dasharray="${opts.dash}"` : ''} stroke-linejoin="round"/>`);
+    if (opts.end) svg.push(arrowHead(t[0] + dx, t[1] + dy, a2, 1, opts.color));
+    if (opts.start) svg.push(arrowHead(s[0] + dx, s[1] + dy, a1, 1, opts.color));
+  }, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+  return { mid: at(0.5) };
+}
+
+function drawCurve(rec, c, N, unit, size, lw) {
+  const pts = c.points.map((p) => (p.node ? [N.get(p.node).px, N.get(p.node).py] : [p.at[0] * unit, -p.at[1] * unit]));
+  // ends at a node stop at its border
+  const last = pts.length - 1;
+  const edgeOf = (k, towards) => (c.points[k].node ? boundary(N.get(c.points[k].node), towards[0], towards[1]) : pts[k]);
+  [pts[0], pts[last]] = [edgeOf(0, pts[1]), edgeOf(last, pts[last - 1])];
+  const segs = splineThrough(pts);
+  const cut = headLen();
+  const aim = (from, to) => Math.atan2(to[1] - from[1], to[0] - from[0]);
+  const a1 = aim(segs[0][0], pts[0]);
+  const a2 = aim(segs[last - 1][1], pts[last]);
+  const back = (p, a) => [p[0] - Math.cos(a) * cut, p[1] - Math.sin(a) * cut];
+  const from = c.start ? back(pts[0], a1) : pts[0];
+  const to = c.end ? back(pts[last], a2) : pts[last];
+  const color = strokeOf(c.color);
+  const width = c.flags.has('thick') || c.flags.has('bold') ? lw * 2.6 : lw;
+  const dash = c.flags.has('dashed') ? ' stroke-dasharray="5 3"' : c.flags.has('dotted') ? ' stroke-dasharray="1.5 2.5"' : '';
+  const all = [...pts, ...segs.flat()];
+  const xs = all.map((p) => p[0]);
+  const ys = all.map((p) => p[1]);
+  rec.raw((svg, dx, dy) => {
+    const P = (p) => `${n2(p[0] + dx)} ${n2(p[1] + dy)}`;
+    svg.push(`<path d="M${P(from)}${segs.map((s, k) => `C${P(s[0])} ${P(s[1])} ${P(k === last - 1 ? to : s[2])}`).join('')}" fill="none" stroke="${color}" stroke-width="${n2(width)}"${dash}/>`);
+    if (c.end) svg.push(arrowHead(pts[last][0] + dx, pts[last][1] + dy, a2, 1, color));
+    if (c.start) svg.push(arrowHead(pts[0][0] + dx, pts[0][1] + dy, a1, 1, color));
+  }, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+  if (!c.label) return;
+  // beside the middle of the curve, on its outer side
+  const m = labelSize(c.label, size * 0.9);
+  const k = Math.floor((last - 1) / 2);
+  const even = last % 2 === 0;
+  const p = pts[k];
+  const [q1, q2] = segs[k];
+  const q = pts[even ? k + 2 : k + 1];
+  const mid = even ? pts[k + 1] : [0, 1].map((i) => (p[i] + 3 * q1[i] + 3 * q2[i] + q[i]) / 8);
+  const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+  let nx = (q[1] - p[1]) / l;
+  let ny = (p[0] - q[0]) / l;
+  if (nx * (mid[0] - (pts[0][0] + pts[last][0]) / 2) + ny * (mid[1] - (pts[0][1] + pts[last][1]) / 2) < 0) { nx = -nx; ny = -ny; }
+  rec.label(c.label, mid[0] + nx * (Math.abs(nx) * m.w / 2 + 4), mid[1] + ny * (Math.abs(ny) * m.h / 2 + 4), size * 0.9);
 }
 
 /* ---------------- automatic layouts (unit coords, y up) ---------------- */
@@ -417,6 +536,18 @@ function convexHull(points) {
   return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
+/** Does the line between two nodes pass through the box (cx ± hw, cy ± hh)? */
+function crossesBox({ a, b }, cx, cy, hw, hh) {
+  let [lo, hi] = [0, 1];
+  for (const [p, d, c, h] of [[a.px, b.px - a.px, cx, hw], [a.py, b.py - a.py, cy, hh]]) {
+    if (Math.abs(d) < 1e-9) { if (Math.abs(p - c) > h) return false; continue; }
+    const [u, v] = [(c - h - p) / d, (c + h - p) / d];
+    lo = Math.max(lo, Math.min(u, v));
+    hi = Math.min(hi, Math.max(u, v));
+  }
+  return lo < hi;
+}
+
 /* ---------------- layout + draw ---------------- */
 
 function layoutGraph(block, ctx, errors) {
@@ -542,6 +673,7 @@ function layoutGraph(block, ctx, errors) {
   }
 
   const lw = ctx.lw;
+  const curves = block.directives.filter((q) => q.name === 'curve').map((d) => parseCurve(d, g, errors)).filter(Boolean);
   // groups (drawn first)
   for (const d of block.directives.filter((q) => q.name === 'group')) {
     const toks = tokenize(d.rest).map((t) => t.text);
@@ -573,6 +705,13 @@ function layoutGraph(block, ctx, errors) {
   N.forEach((nd) => { cx += nd.px; cy += nd.py; });
   cx /= N.size; cy /= N.size;
 
+  // highlight bands go under all edges
+  const bandAt = rec.ops.length;
+  const bands = new Rec();
+  const bandW = size * 0.55;
+  const placed = []; // edge labels so far, to keep them apart
+  const straight = g.edges.filter((e) => e.from !== e.to && !num(e.opts.bend, 0) && !e.flags.has('bend') && (pairs.get(pairKey(e.from, e.to)) === 1 || e.flags.has('straight')))
+    .map((e) => ({ e, a: N.get(e.from), b: N.get(e.to) }));
   for (const e of g.edges) {
     const a = N.get(e.from);
     const b = N.get(e.to);
@@ -620,6 +759,7 @@ function layoutGraph(block, ctx, errors) {
       const headA = Math.atan2(p2[1] - c2[1], p2[0] - c2[0]);
       const cut = headLen();
       const end = opts.end ? [p2[0] - Math.cos(headA) * cut, p2[1] - Math.sin(headA) * cut] : p2;
+      if (e.hl) bands.op((svg, dx, dy) => svg.push(`<path d="M${n2(p1[0] + dx)} ${n2(p1[1] + dy)}C${n2(c1[0] + dx)} ${n2(c1[1] + dy)} ${n2(c2[0] + dx)} ${n2(c2[1] + dy)} ${n2(p2[0] + dx)} ${n2(p2[1] + dy)}" fill="none" stroke="${bandOf(e.hl)}" stroke-width="${n2(bandW)}"/>`));
       rec.raw((svg, dx, dy) => {
         svg.push(`<path d="M${n2(p1[0] + dx)} ${n2(p1[1] + dy)}C${n2(c1[0] + dx)} ${n2(c1[1] + dy)} ${n2(c2[0] + dx)} ${n2(c2[1] + dy)} ${n2(end[0] + dx)} ${n2(end[1] + dy)}" fill="none" stroke="${opts.color}" stroke-width="${n2(opts.width)}"${opts.dash ? ` stroke-dasharray="${opts.dash}"` : ''}/>`);
         if (opts.end) svg.push(arrowHead(p2[0] + dx, p2[1] + dy, headA, 1, opts.color));
@@ -703,13 +843,9 @@ function layoutGraph(block, ctx, errors) {
       const cny = (t[0] - s[0]) / l2;
       bendParam = ((C[0] - mx) * cnx + (C[1] - my) * cny) / 2;
     }
-    const res = connectorRec(rec, s, t, { ...opts, bend: bendParam });
-    if (bendParam) {
-      const mx = (s[0] + t[0]) / 2;
-      const my = (s[1] + t[1]) / 2;
-      res.mid = [(s[0] + 2 * C[0] + t[0]) / 4, (s[1] + 2 * C[1] + t[1]) / 4];
-      void mx; void my;
-    }
+    if (e.hl) bands.connector(s[0], s[1], t[0], t[1], { width: bandW, color: bandOf(e.hl), bend: bendParam });
+    const res = e.flags.has('wavy') ? drawWavy(rec, s, angle ? C : null, t, opts, size) : connectorRec(rec, s, t, { ...opts, bend: bendParam });
+    if (bendParam) res.mid = [(s[0] + 2 * C[0] + t[0]) / 4, (s[1] + 2 * C[1] + t[1]) / 4];
     if (e.label) {
       const m = labelSize(e.label, lsize);
       if (e.flags.has('inline')) {
@@ -726,11 +862,22 @@ function layoutGraph(block, ctx, errors) {
           if (qx * vx + qy * vy < -1e-6 || (Math.abs(qx * vx + qy * vy) <= 1e-6 && qy > 0)) { qx = -qx; qy = -qy; }
         }
         if (e.flags.has('swap')) { qx = -qx; qy = -qy; }
-        const off = Math.abs(qx) * (m.w / 2) + Math.abs(qy) * (m.h / 2) + 3;
-        rec.label(e.label, res.mid[0] + qx * off, res.mid[1] + qy * off, lsize);
+        const off = Math.abs(qx) * (m.w / 2) + Math.abs(qy) * (m.h / 2) + 3 + (e.hl ? bandW / 2 : 0) + (e.flags.has('wavy') ? size * 0.2 : 0);
+        // two edges that cross in the middle would print their labels on top of each other:
+        // slide this one along its edge until it is clear of the labels so far and of other edges
+        const along = (u) => [0, 1].map((i) => (angle ? (1 - u) ** 2 * s[i] + 2 * u * (1 - u) * C[i] + u * u * t[i] : s[i] + u * (t[i] - s[i])));
+        const spot = (u) => { const p = u === 0.5 ? res.mid : along(u); return [p[0] + qx * off, p[1] + qy * off]; };
+        const free = ([x, y]) => placed.every((b) => Math.abs(b.x - x) >= (b.w + m.w) / 2 + size * 0.45 || Math.abs(b.y - y) >= (b.h + m.h) / 2 - 1)
+          && straight.every((f) => f.e === e || !crossesBox(f, x, y, m.w / 2, m.h / 2 - 1));
+        const [x, y] = [0.5, 0.36, 0.64, 0.27, 0.73].map(spot).find(free) || spot(0.5);
+        placed.push({ x, y, w: m.w, h: m.h });
+        rec.label(e.label, x, y, lsize);
       }
     }
   }
+
+  rec.ops.splice(bandAt, 0, ...bands.ops);
+  curves.forEach((c) => drawCurve(rec, c, N, unit, size, lw));
 
   // nodes
   for (const id of ids) {
@@ -740,6 +887,13 @@ function layoutGraph(block, ctx, errors) {
     const x = nd.px;
     const y = nd.py;
     const sw = nd.flags.has('thick') ? lw * 2.2 : lw;
+    if (nd.hl) {
+      // a ring around the node
+      const pad = size * 0.28;
+      const band = bandOf(nd.hl);
+      if (nd.shape === 'box') rec.rect(x - nd.hw - pad, y - nd.hh - pad, (nd.hw + pad) * 2, (nd.hh + pad) * 2, band, { stroke: null, rx: pad });
+      else rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(nd.hw + pad)}" ry="${n2(nd.hh + pad)}" fill="${band}"/>`), x - nd.hw - pad, y - nd.hh - pad, x + nd.hw + pad, y + nd.hh + pad);
+    }
     if (nd.shape === 'circle') {
       rec.raw((svg, dx, dy) => {
         svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(sw)}"/>`);

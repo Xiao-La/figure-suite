@@ -467,6 +467,7 @@ function layoutList(block, ctx, errors) {
       if (!(namesAt >= 1 && namesAt <= nodes.length)) errors.push({ line: d.line, msg: `names: node ${toks[0]} is outside 1..${nodes.length}`, warn: true });
     }
   }
+  if (truthy(o.set)) return layoutSetList(name, nodes, (k) => nodes[k].color || shade.get(k + 1) || o.fill, block, ctx);
   const fieldNames = (o.fields || (doubly ? 'prev,key,next' : 'key,next')).split(',').map((s) => s.trim());
   const fw = num(o.w, 0) || Math.max(size * 1.75, ...nodes.map((nd) => labelSize(nd.label, size).w + size * 0.7));
   const h = num(o.h, 0) || size * 1.75;
@@ -513,6 +514,69 @@ function layoutList(block, ctx, errors) {
       rec.label(`\\textit{${fname}}`, cx + spread * 1.5, -size * 1.6, size);
     });
   }
+  return rec.done();
+}
+
+/**
+ * `list S set`: the linked-list representation of a set (CLRS, disjoint sets):
+ * an object with head and tail, three-part nodes, every node points back to it.
+ */
+function layoutSetList(name, nodes, fillAt, block, ctx) {
+  const { size, lw } = ctx;
+  const o = block.opts;
+  const rec = new Rec();
+  const fw = num(o.w, 0) || Math.max(size * 1.6, ...nodes.map((nd) => labelSize(nd.label, size).w + size * 0.6));
+  const h = num(o.h, 0) || size * 1.3;
+  const gap = num(o.gap, 0) || fw * 1.15;
+  const obj = fillFor('shade', ctx, 'list');
+  const lh = Math.max(h, size * 1.45);
+  const textW = Math.max(...['head', 'tail'].map((t) => labelSize(`\\textit{${t}}`, size).w));
+  const pad = size * 0.4;
+  const slot = size * 0.95;
+  const n = nodes.length;
+  // the back pointers come down on the object side by side, the first node's nearest to the list
+  const lane = size * 0.42;
+  const objW = Math.max(textW + slot + pad * 3, lane * (n + 1));
+  const objH = lh * 2;
+  // node cells, top to bottom: pointer to the set, element, next; `next` is level with head
+  const objY = h * 2.5 - lh / 2;
+  const objB = objY + objH;
+  rec.rect(0, objY, objW, objH, obj.fill, { width: lw });
+  const slotX = objW - pad - slot;
+  ['head', 'tail'].forEach((t, k) => {
+    const cy = objY + (k + 0.5) * lh;
+    rec.labelAt(`\\textit{${t}}`, slotX - pad, cy, size, 'r');
+    rec.rect(slotX, cy - slot / 2, slot, slot, '#ffffff', { width: lw });
+    if (!n) rec.line(slotX + slot * 0.2, cy + slot * 0.3, slotX + slot * 0.8, cy - slot * 0.3, { width: lw });
+  });
+  if (name) rec.labelAt(name, -size * 0.4, objB - lh / 2, size, 'r');
+  rec.anchor('head', { kind: 'rect', cx: slotX + slot / 2, cy: objY + lh / 2, hw: slot / 2, hh: slot / 2 });
+  rec.anchor('tail', { kind: 'rect', cx: slotX + slot / 2, cy: objY + lh * 1.5, hw: slot / 2, hh: slot / 2 });
+  if (!n) return rec.done();
+  const x0 = objW + gap * 1.2;
+  const starts = nodes.map((_, k) => x0 + k * (fw + gap));
+  const nextY = h * 2.5;
+  nodes.forEach((nd, k) => {
+    const fill = fillAt(k);
+    const col = fillFor(fill, ctx, 'list');
+    const x = starts[k];
+    for (let r = 0; r < 3; r++) rec.rect(x, r * h, fw, h, col.fill, { width: lw });
+    rec.label(nd.label, x + fw / 2, h * 1.5, size, col.text);
+    if (k === n - 1) rec.line(x + fw * 0.3, h * 2.75, x + fw * 0.7, h * 2.25, { width: lw, color: col.text });
+    rec.anchor(k + 1, { kind: 'rect', cx: x + fw / 2, cy: h * 1.5, hw: fw / 2, hh: h * 1.5 });
+    const from = k ? starts[k - 1] + fw / 2 : slotX + slot / 2;
+    rec.connector(from, nextY, x, nextY, { end: true, width: lw });
+    if (k) pointerStub(rec, from, starts[k - 1] + fw, nextY, fillAt(k - 1), ctx);
+    // back pointer: up from the top cell, over the nodes before it, down onto the object
+    const top = -size * 0.55 - k * lane;
+    const tx = objW - lane * (k + 1);
+    rec.poly([[x + fw / 2, h / 2], [x + fw / 2, top], [tx, top], [tx, objY]], { width: lw });
+    if (col.text === '#ffffff') rec.line(x + fw / 2, h / 2, x + fw / 2, 0, { width: lw, color: '#ffffff' });
+  });
+  const tailY = Math.max(objY + lh * 1.5, h * 3 + size * 0.5);
+  const lastX = starts[n - 1] + fw / 2;
+  const t0 = [slotX + slot / 2, objY + lh * 1.5];
+  rec.poly(tailY - t0[1] < 1 ? [t0, [lastX, t0[1]], [lastX, h * 3]] : [t0, [objW + gap * 0.4, t0[1]], [objW + gap * 0.4, tailY], [lastX, tailY], [lastX, h * 3]], { width: lw });
   return rec.done();
 }
 

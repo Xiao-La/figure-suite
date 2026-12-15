@@ -7,8 +7,8 @@
  */
 
 const TREE_SHAPES = ['circle', 'box', 'tri', 'none', 'point', 'nil', 'keys', 'ellipse'];
-const TREE_FLAGS = ['circle', 'box', 'tri', 'triangle', 'none', 'point', 'ellipse', 'thick', 'bold', 'dashed', 'noedge', 'loop', 'double', 'gray-edge'];
-const TREE_KEYS = ['left', 'right', 'above', 'below', 'edge', 'ecolor', 'fill', 'h', 'w'];
+const TREE_FLAGS = ['circle', 'box', 'tri', 'triangle', 'none', 'point', 'ellipse', 'thick', 'bold', 'dashed', 'noedge', 'loop', 'double', 'gray-edge', 'hl'];
+const TREE_KEYS = ['left', 'right', 'above', 'below', 'edge', 'ecolor', 'fill', 'h', 'w', 'hl'];
 
 function parseTreeNodes(block, errors) {
   const roots = [];
@@ -36,6 +36,7 @@ function parseTreeNodes(block, errors) {
     for (const k of Object.keys(args.opts)) {
       if (!TREE_KEYS.includes(k)) errors.push({ line: entry.line, msg: `Unknown option "${k}=" on tree node (options: ${TREE_KEYS.join(', ')})`, warn: true });
     }
+    node.hl = highlightOf(args.opts, node.flags, entry.line, errors);
     if (!node.shape) node.shape = TREE_SHAPES.find((s) => node.flags.has(s)) || block.opts.shape || 'circle';
     if (node.shape === 'triangle' || node.flags.has('triangle')) node.shape = 'tri';
     node.fill = args.opts.fill || [...node.flags].find((f) => isColor(f)) || (at.label ? at.color : null) || null;
@@ -181,7 +182,9 @@ function layoutTree(block, ctx, errors) {
 
   const arrows = o.arrows || 'none';
   const lw = ctx.lw;
-  // edges first (under nodes)
+  // highlight bands under all edges, edges under nodes
+  const bandAt = rec.ops.length;
+  const bands = new Rec();
   for (const n of all) {
     n.children.forEach((c, k) => {
       if (c.ghost || n.ghost) return;
@@ -196,6 +199,7 @@ function layoutTree(block, ctx, errors) {
         end: arrows === 'down',
         start: arrows === 'up',
       };
+      if (c.hl) bands.connector(from[0], from[1], to[0], to[1], { width: size * 0.55, color: bandOf(c.hl) });
       const res = connectorRec(rec, from, to, opts);
       const elabel = c.opts.edge;
       if (elabel && elabel !== 'none') {
@@ -209,6 +213,7 @@ function layoutTree(block, ctx, errors) {
       }
     });
   }
+  rec.ops.splice(bandAt, 0, ...bands.ops);
   // nodes
   for (const n of all) {
     if (n.ghost) continue;

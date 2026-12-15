@@ -92,7 +92,9 @@ array A
   - `layout=auto|layered|force|circle|grid|line|manual`; `dir=down|up|right|left` for layered layouts.
   - `graph hasse` with `a < b < c` draws a Hasse diagram: bottom-up, plain lines, and pairs implied by transitivity are left out, so you can write the whole order.
   - `group:`, `rank:` and `shade:` work on nodes; `bend=`, `loop=` and `swap` shape edges.
-- **list / chains**: `list L.head double` with the keys in the body; `chains T` with a line like `1: k1 k4` for each slot.
+  - `a -> b hl` (or `hl=gray`) puts a broad band under an edge, as for BFS trees or shortest paths; on a node, `hl` is a ring. `hl` also works on a tree child.
+  - `a -> b wavy` is a path of any length; `curve: (0,1) (1,2) (2,1) -> "p"` draws a smooth line through points, such as a cut.
+- **list / chains**: `list L.head double` with the keys in the body; `chains T` with a line like `1: k1 k4` for each slot; `list S_1 set` is a linked-list set whose nodes point back to the set object.
 - **plot**: one expression per line, `n \lg n`, `2^n`, `\frac{n}{2}` (label and style after it: `n^2 "quadratic" dashed`); `x=1..8 y=0..64 xlabel=n`; `vline: 4 n_0`, `bars: 1 2 1 4`, `points: (1,2)`.
 - **sets**: one set per line; `shade: A&B-C gray` (`& | -`, `~A` or `A'`); `in: A-B 1 2` writes elements in a region; `layout=venn|nested|manual` with `(x,y) rx= ry=` for your own ellipses; `universe`.
 - **seq**: `C -> S "SYN" delay=1` (slanted when it takes time), `-->` for a reply, `lost`, `A -> A` self message, `A * "crash"` event; `dir=right` for space-time diagrams.

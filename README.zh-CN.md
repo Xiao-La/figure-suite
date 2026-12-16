@@ -269,7 +269,7 @@ node tests/test-engine.js # 解析、标签、所有模板和速查示例、拖�
 
 装了 [Vision Paste](https://community.obsidian.md/plugins/vision-paste) 插件后，复制课本或课件里一张图的截图，执行它的 **Paste clipboard image as figure**：视觉模型写出图的源码，然后打开本插件的编辑面板，核对后即可插入。Figure Suite 本身仍然不联网；图片发给的是你在 Vision Paste 里配置的模型。
 
-其他插件也可以通过 `app.plugins.getPlugin('figure-suite').api`（1.2.0 起）做同样的事：`version`（目前为 1，只在不兼容时增加）、`syntaxReference(lang)`（纯文本语法手册，`'en'` 或 `'zh'`）、`check(source)`（返回问题列表 `[{ line, msg, warn }]`）、`open(source)`（用这段源码打开面板，Insert 插入到当前笔记光标处）。
+其他插件也可以通过 `app.plugins.getPlugin('figure-suite').api`（1.2.0 起）做同样的事：`version`（目前为 1，只在不兼容时增加）、`syntaxReference(lang)`（纯文本语法手册，`'en'` 或 `'zh'`）、`check(source)`（返回问题列表 `[{ line, msg, warn }]`）、`open(source)`（用这段源码打开面板，Insert 插入到当前笔记光标处）。1.5.0 起还有 `render(source, { maxSize })`（返回白底 PNG 的字节，长边不超过 `maxSize`，默认 1200 像素），并且 `open` 会返回一个句柄，供面板打开期间继续工作：`state()`（`'open'`、`'saved'` 或 `'closed'`）、`status(text)`（在预览下方显示一行字）、`propose(source, text)`（换上更好的源码；用户已经改过时只给一个按钮）。
 
 ## 许可
 

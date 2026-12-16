@@ -152,6 +152,15 @@
 
 .fs-preview.fs-dragging { cursor: grabbing; }
 
+.fs-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px 0;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-accent);
+}
+
 .fs-status {
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);

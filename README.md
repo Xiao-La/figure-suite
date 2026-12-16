@@ -132,7 +132,8 @@ Other plugins can do the same through `app.plugins.getPlugin('figure-suite').api
 | `version` | `1`; raised only for incompatible changes |
 | `syntaxReference(lang)` | the syntax reference as plain text, `'en'` or `'zh'` |
 | `check(source)` | resolves to the problems in a source, `[{ line, msg, warn }]` |
-| `open(source)` | opens the panel with a source; **Insert** puts the figure at the cursor of the active note |
+| `render(source, { maxSize })` | resolves to the drawing as PNG bytes on white, longer side at most `maxSize` pixels (1200), or `null` when there is nothing to draw (since 1.5.0) |
+| `open(source)` | opens the panel with a source; **Insert** puts the figure at the cursor of the active note. Resolves to `false`, or since 1.5.0 to a handle for work that goes on while the panel is open: `state()` is `'open'`, `'saved'` or `'closed'`; `status(text)` shows a line below the preview; `propose(source, text)` puts in a better source, or offers it with a button when the user has changed the text |
 
 ## Development
 

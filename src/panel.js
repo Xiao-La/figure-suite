@@ -101,6 +101,9 @@ class FigureModal extends Modal {
     if (this.settings.background === 'transparent') this.previewEl.addClass('fs-transparent');
     this.paper = this.previewEl.createDiv('fs-paper');
     this.statusEl = right.createDiv('fs-status');
+    this.noteEl = right.createDiv('fs-note');
+    this.noteEl.hide();
+    this.isShown = true;
     this.helpEl = main.createDiv('fs-help');
     this.helpEl.hide();
 
@@ -292,6 +295,34 @@ class FigureModal extends Modal {
       if (!ok) ta.value = text;
     } else ta.value = text;
     this.onInput();
+  }
+
+  /** A line below the preview from the plugin that opened the panel, with an optional button. */
+  setNote(text, action) {
+    if (!this.isShown) return;
+    this.noteEl.empty();
+    this.noteEl.toggle(!!text);
+    if (!text) return;
+    this.noteEl.createSpan({ text });
+    if (action) this.noteEl.createEl('button', { text: action.label }).onclick = action.run;
+  }
+
+  /** A better source arrived: take it if the text is untouched (undo brings the old one back), else offer it. */
+  propose(source, text) {
+    if (!this.isShown || this.finished) return false;
+    const before = this.textarea.value;
+    const apply = () => {
+      this.setSource(source, true);
+      window.clearTimeout(this.timer);
+      this.render();
+    };
+    if (!this.dirty && before === this.initial && !this.confirming && !this.drag) {
+      apply();
+      this.initial = this.textarea.value;
+      this.dirty = false;
+      this.setNote(text, { label: 'Undo', run: () => { this.setSource(before, true); this.setNote(''); } });
+    } else this.setNote(text, { label: 'Use it', run: () => { apply(); this.setNote(''); } });
+    return true;
   }
 
   insertTemplate(t, append) {
@@ -592,6 +623,7 @@ class FigureModal extends Modal {
   }
 
   onClose() {
+    this.isShown = false;
     window.clearTimeout(this.timer);
     if (this.resizeObs) this.resizeObs.disconnect();
     if (!this.editing && !this.finished) this.plugin.saveDraft(this.textarea.value);

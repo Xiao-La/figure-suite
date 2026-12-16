@@ -92,12 +92,31 @@ class FigureSuitePlugin extends Plugin {
         await this.loadFonts();
         return renderFigure(String(source || ''), this.renderSettings()).errors;
       },
-      /** Open the figure panel with this source; Insert puts the figure at the cursor of the active note. */
+      /** The drawing as PNG bytes on white, its longer side at most `maxSize` pixels; null when there is nothing to draw. */
+      render: async (source, { maxSize = 1200 } = {}) => {
+        await this.loadFonts();
+        const res = renderFigure(String(source || ''), { ...this.renderSettings(), background: '#ffffff' });
+        if (res.empty) return null;
+        return svgToPng(res.svg, res.width, res.height, Math.min(2, maxSize / Math.max(res.width, res.height)));
+      },
+      /**
+       * Open the figure panel with this source; Insert puts the figure at the cursor of the active note.
+       * Resolves to false, or to a handle for work that goes on while the panel is open:
+       *   state()          'open', 'saved' (inserted or saved as a file) or 'closed'
+       *   status(text)     a line below the preview; '' removes it
+       *   propose(source, text)  put in a better source. If the user changed the text, offer it with a
+       *                    button instead. Returns false when the panel is not open any more.
+       */
       open: async (source) => {
         const target = this.activeTarget();
         if (!(await this.ready())) return false;
-        new FigureModal(this, { source: String(source || ''), target }).open();
-        return true;
+        const modal = new FigureModal(this, { source: String(source || ''), target });
+        modal.open();
+        return {
+          state: () => (modal.finished ? 'saved' : modal.isShown ? 'open' : 'closed'),
+          status: (text) => modal.setNote(text),
+          propose: (next, text) => modal.propose(String(next || ''), text),
+        };
       },
     };
   }

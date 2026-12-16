@@ -6207,6 +6207,9 @@ class FigureModal extends Modal {
     if (this.settings.background === 'transparent') this.previewEl.addClass('fs-transparent');
     this.paper = this.previewEl.createDiv('fs-paper');
     this.statusEl = right.createDiv('fs-status');
+    this.noteEl = right.createDiv('fs-note');
+    this.noteEl.hide();
+    this.isShown = true;
     this.helpEl = main.createDiv('fs-help');
     this.helpEl.hide();
 
@@ -6398,6 +6401,34 @@ class FigureModal extends Modal {
       if (!ok) ta.value = text;
     } else ta.value = text;
     this.onInput();
+  }
+
+  /** A line below the preview from the plugin that opened the panel, with an optional button. */
+  setNote(text, action) {
+    if (!this.isShown) return;
+    this.noteEl.empty();
+    this.noteEl.toggle(!!text);
+    if (!text) return;
+    this.noteEl.createSpan({ text });
+    if (action) this.noteEl.createEl('button', { text: action.label }).onclick = action.run;
+  }
+
+  /** A better source arrived: take it if the text is untouched (undo brings the old one back), else offer it. */
+  propose(source, text) {
+    if (!this.isShown || this.finished) return false;
+    const before = this.textarea.value;
+    const apply = () => {
+      this.setSource(source, true);
+      window.clearTimeout(this.timer);
+      this.render();
+    };
+    if (!this.dirty && before === this.initial && !this.confirming && !this.drag) {
+      apply();
+      this.initial = this.textarea.value;
+      this.dirty = false;
+      this.setNote(text, { label: 'Undo', run: () => { this.setSource(before, true); this.setNote(''); } });
+    } else this.setNote(text, { label: 'Use it', run: () => { apply(); this.setNote(''); } });
+    return true;
   }
 
   insertTemplate(t, append) {
@@ -6698,6 +6729,7 @@ class FigureModal extends Modal {
   }
 
   onClose() {
+    this.isShown = false;
     window.clearTimeout(this.timer);
     if (this.resizeObs) this.resizeObs.disconnect();
     if (!this.editing && !this.finished) this.plugin.saveDraft(this.textarea.value);
@@ -6799,12 +6831,31 @@ class FigureSuitePlugin extends Plugin {
         await this.loadFonts();
         return renderFigure(String(source || ''), this.renderSettings()).errors;
       },
-      /** Open the figure panel with this source; Insert puts the figure at the cursor of the active note. */
+      /** The drawing as PNG bytes on white, its longer side at most `maxSize` pixels; null when there is nothing to draw. */
+      render: async (source, { maxSize = 1200 } = {}) => {
+        await this.loadFonts();
+        const res = renderFigure(String(source || ''), { ...this.renderSettings(), background: '#ffffff' });
+        if (res.empty) return null;
+        return svgToPng(res.svg, res.width, res.height, Math.min(2, maxSize / Math.max(res.width, res.height)));
+      },
+      /**
+       * Open the figure panel with this source; Insert puts the figure at the cursor of the active note.
+       * Resolves to false, or to a handle for work that goes on while the panel is open:
+       *   state()          'open', 'saved' (inserted or saved as a file) or 'closed'
+       *   status(text)     a line below the preview; '' removes it
+       *   propose(source, text)  put in a better source. If the user changed the text, offer it with a
+       *                    button instead. Returns false when the panel is not open any more.
+       */
       open: async (source) => {
         const target = this.activeTarget();
         if (!(await this.ready())) return false;
-        new FigureModal(this, { source: String(source || ''), target }).open();
-        return true;
+        const modal = new FigureModal(this, { source: String(source || ''), target });
+        modal.open();
+        return {
+          state: () => (modal.finished ? 'saved' : modal.isShown ? 'open' : 'closed'),
+          status: (text) => modal.setNote(text),
+          propose: (next, text) => modal.propose(String(next || ''), text),
+        };
       },
     };
   }

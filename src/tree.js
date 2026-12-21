@@ -8,7 +8,7 @@
 
 const TREE_SHAPES = ['circle', 'box', 'tri', 'none', 'point', 'nil', 'keys', 'ellipse'];
 const TREE_FLAGS = ['circle', 'box', 'tri', 'triangle', 'none', 'point', 'ellipse', 'thick', 'bold', 'dashed', 'noedge', 'loop', 'double', 'gray-edge', 'hl'];
-const TREE_KEYS = ['left', 'right', 'above', 'below', 'edge', 'ecolor', 'fill', 'h', 'w', 'hl'];
+const TREE_KEYS = ['left', 'right', 'above', 'below', 'edge', 'ecolor', 'fill', 'stroke', 'h', 'w', 'hl'];
 
 function parseTreeNodes(block, errors) {
   const roots = [];
@@ -304,21 +304,22 @@ function drawTreeNode(rec, n, ctx, keyW, R, o) {
   const size = ctx.size;
   const col = fillFor(n.fill || o.fill, ctx, 'tree');
   const lw = ctx.lw;
-  const stroke = n.flags.has('thick') ? lw : lw;
+  const line = strokeOf(n.opts.stroke);
+  const stroke = n.opts.stroke ? lw * 1.6 : lw;
   const x = n.x;
   const y = n.y;
   switch (n.shape) {
     case 'circle':
-      rec.raw((svg, dx, dy) => svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(n.hw)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(stroke)}"/>`), x - n.hw, y - n.hw, x + n.hw, y + n.hw);
-      if (n.flags.has('double')) rec.raw((svg, dx, dy) => svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(n.hw - 3)}" fill="none" stroke="#000" stroke-width="${n2(lw)}"/>`), x, y, x, y);
+      rec.raw((svg, dx, dy) => svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(n.hw)}" fill="${col.fill}" stroke="${line}" stroke-width="${n2(stroke)}"/>`), x - n.hw, y - n.hw, x + n.hw, y + n.hw);
+      if (n.flags.has('double')) rec.raw((svg, dx, dy) => svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(n.hw - 3)}" fill="none" stroke="${line}" stroke-width="${n2(lw)}"/>`), x, y, x, y);
       rec.label(n.label, x, y, size, col.text);
       break;
     case 'ellipse':
-      rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(n.hw)}" ry="${n2(n.top)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(lw)}"/>`), x - n.hw, y - n.top, x + n.hw, y + n.top);
+      rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(n.hw)}" ry="${n2(n.top)}" fill="${col.fill}" stroke="${line}" stroke-width="${n2(stroke)}"/>`), x - n.hw, y - n.top, x + n.hw, y + n.top);
       rec.label(n.label, x, y, size, col.text);
       break;
     case 'box':
-      rec.rect(x - n.hw, y - n.top, n.hw * 2, n.top * 2, col.fill, { width: lw });
+      rec.rect(x - n.hw, y - n.top, n.hw * 2, n.top * 2, col.fill, { width: stroke, stroke: line });
       rec.label(n.label, x, y, size, col.text);
       break;
     case 'none':

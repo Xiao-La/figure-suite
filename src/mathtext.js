@@ -179,9 +179,12 @@ const OPEN = new Set(['(', '[', '{', '⌈', '⌊', '⟨', '|']);
  *  { t: 's', base, sub, sup }       scripts
  *  { t: 'frac', num, den } / { t: 'sqrt', a }
  */
-const STRUCT_COMMANDS = new Set([
+const TEXT_COMMANDS = new Set([
   'text', 'textrm', 'mathrm', 'textup', 'operatorname', 'mbox', 'textnormal', 'textit', 'mathit', 'emph',
-  'textbf', 'mathbf', 'bm', 'boldsymbol', 'textsc', 'mathsc', 'frac', 'dfrac', 'tfrac', 'sqrt', 'overline', 'bar',
+  'textbf', 'mathbf', 'bm', 'boldsymbol', 'textsc', 'mathsc',
+]);
+const STRUCT_COMMANDS = new Set([
+  ...TEXT_COMMANDS, 'frac', 'dfrac', 'tfrac', 'sqrt', 'overline', 'bar',
   'left', 'right', 'big', 'Big', 'bigl', 'bigr', 'mathbb', 'mathcal',
 ]);
 
@@ -204,7 +207,8 @@ function unknownCommands(text) {
 }
 
 function parseLabel(src, mode = 'math') {
-  const s = String(src);
+  // \( \) are LaTeX's other way to write $ $
+  const s = String(src).replace(/\\[()]/g, '$');
   let i = 0;
 
   const readArg = (m, st) => {
@@ -324,6 +328,11 @@ function parseLabel(src, mode = 'math') {
           out.push(base);
           continue;
         }
+      }
+      if (m === 'text' && !/\w/.test(s[i - 1] || '')) {
+        // x_1 in a caption is a variable, with or without dollars; snake_case words stay as they are
+        const v = s.slice(i).match(/^[A-Za-z](?:[_^](?:[A-Za-z0-9]|\{[^{}]*\}))+(?!\w)/);
+        if (v) { i += v[0].length; out.push({ t: 'g', a: parseLabel(v[0], 'math') }); continue; }
       }
       i++;
       if (m === 'text' && ch === '"') continue; // quotes only delimit text
@@ -537,16 +546,20 @@ function atomBox(atom, level) {
 /** Split on top-level `\\` (outside braces). */
 function splitLines(src) {
   const out = [];
-  let depth = 0;
-  let start = 0;
+  const open = []; // the groups around this point, as written: "{" or "\\text{"
+  let line = '';
   const s = String(src);
   for (let i = 0; i < s.length; i++) {
-    if (s[i] === '\\' && s[i + 1] === '\\' && depth === 0) { out.push(s.slice(start, i)); start = i + 2; i++; continue; }
-    if (s[i] === '\\') { i++; continue; }
-    if (s[i] === '{') depth++;
-    else if (s[i] === '}') depth = Math.max(0, depth - 1);
+    // inside plain and text groups, the groups are closed at the break and opened again
+    if (s[i] === '\\' && s[i + 1] === '\\' && open.every((g) => g != null)) { out.push(line + '}'.repeat(open.length)); line = open.join(''); i++; continue; }
+    if (s[i] === '\\') { line += s.slice(i, i + 2); i++; continue; }
+    if (s[i] === '{') {
+      const command = line.match(/\\([A-Za-z]+)$/);
+      open.push(!command ? (/[_^}]$/.test(line) ? null : '{') : TEXT_COMMANDS.has(command[1]) ? `${command[0]}{` : null);
+    } else if (s[i] === '}') open.pop();
+    line += s[i];
   }
-  out.push(s.slice(start));
+  out.push(line);
   return out;
 }
 

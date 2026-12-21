@@ -82,7 +82,7 @@ array A
 - **Labels** are TeX math: `x_1`, `a_{i,j}`, `v1` (shown as v₁), `\infty`, `\lceil n/2 \rceil`, `\frac{a}{b}`, `\Gamma \vdash \phi`, `A \subseteq B`, `\hat{q}`. Quote a label with spaces: `"n - 1"`.
 - **Colours**: `5@red` colours one cell or node. `shade: 2..4 gray` colours several. Names: `white light shade gray dark black red pink blue lightblue green lightgreen yellow orange tan purple`, or `#hex`.
 - **array**: `ptr: i=2 j=5`, `span: 1..3 {\le x}`, `bar: 3`, `arc: 2 -> 1`, `index=below`, `start=0`.
-- **table**: one line per row, plus `cols:`, `rows:`, `shade: (1,2)`, `arrow: (2,2) -> (1,1)`, `brackets` for matrices.
+- **table**: one line per row, plus `cols:`, `rows:`, `shade: (1,2)`, `arrow: (2,2) -> (1,1)`, `brackets` for matrices. For Karnaugh maps, one header too many in `cols:` and `rows:` puts both variable names in the corner, and `span: 3..4 {B} above` or `span: row=2 {A}` draws a brace along columns or rows.
 - **tree**: indentation gives the children.
   - `_` is an empty slot, `nil` a NIL sentinel, `[G M P]` a B-tree node, `"α" tri` a subtree triangle.
   - `left= right= above= below=` add notes next to a node; `edge=`, `thick` and `dashed` style the edge to the parent.
@@ -93,6 +93,7 @@ array A
   - `graph hasse` with `a < b < c` draws a Hasse diagram: bottom-up, plain lines, and pairs implied by transitivity are left out, so you can write the whole order.
   - `group:`, `rank:` and `shade:` work on nodes; `bend=`, `loop=` and `swap` shape edges.
   - `a -> b hl` (or `hl=gray`) puts a broad band under an edge, as for BFS trees or shortest paths; on a node, `hl` is a ring. `hl` also works on a tree child.
+  - `span: a b c -> d "label"` draws a brace along nodes, with an optional arrow from its tip; `stroke=red` gives a node a coloured outline (also in trees).
   - `a -> b wavy` is a path of any length; `curve: (0,1) (1,2) (2,1) -> "p"` draws a smooth line through points, such as a cut.
 - **list / chains**: `list L.head double` with the keys in the body; `chains T` with a line like `1: k1 k4` for each slot; `list S_1 set` is a linked-list set whose nodes point back to the set object.
 - **plot**: one expression per line, `n \lg n`, `2^n`, `\frac{n}{2}` (label and style after it: `n^2 "quadratic" dashed`); `x=1..8 y=0..64 xlabel=n`; `vline: 4 n_0`, `bars: 1 2 1 4`, `points: (1,2)`.

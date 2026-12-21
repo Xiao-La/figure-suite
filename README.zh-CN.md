@@ -97,8 +97,9 @@ table c start=0 index grid=all|none|outer|rows|cols brackets w= h=
   0 0 0                    每行一行
   0 1 1
   cols: x A B              列表头（比列数多一个时，第一个放在角上）
-  rows: 0 1                行表头（index 标志自动生成数字表头）
+  rows: 0 1                行表头（index 标志自动生成数字表头；比行数多一个时，第一个是行变量名，放在角上的斜线下）
   shade: (1,2) (0..1,2) row=1 col=2 [color]
+  span: 3..4 {B} above     沿若干列的花括号（卡诺图）；span: row=2 {A} 画在行旁边
   arrow: (2,2) -> (1,1) -> (0,0)               格间箭头链；path: 同上不带箭头
 ```
 
@@ -138,6 +139,7 @@ graph layout=auto|manual|layered|force|circle|line|grid dir=right|up|left unit=6
 - 直线边如果穿过其它结点会自动弯开；同一对结点的多条边自动错开。
 - 结点形状：`circle box ellipse point none double`；`start` 画初始箭头（自动机）。
 - **高亮**：`a -> b hl`（或 `hl=gray`）在边下面垫一条宽色带，适合 BFS 树、最短路；写在结点上是一圈色环，树的孩子行上也能用。
+- **花括号和描边**：`span: a b c -> d "label"` 在一排结点下面（或 `above`）画花括号，尖端可以引出箭头；`stroke=red` 画彩色描边、结点内部保持白色（树也能用）。
 - **路径和曲线**：`a -> b wavy` 是波浪边（任意长度的路径）；`curve: (0,1) (1,2) (2,1) -> "p"` 画过这些点的光滑曲线，适合割线。
 - **Hasse 图**：`graph hasse`，用 `a < b < c` 写序关系（a 在 b 下方，也可以写 `>`）。自下而上分层、不画箭头、默认纯文字结点；能由传递性推出的边自动省略，所以可以直接写出完整的序关系；有环时给出警告。
 

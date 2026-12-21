@@ -317,6 +317,7 @@ function layoutTable(block, ctx, errors) {
   let colHead = null;
   let rowHead = null;
   const arrows = [];
+  const spans = [];
   for (const d of block.directives) {
     const toks = tokenize(d.rest.replace(/->/g, ' -> ')).map((t) => t.text);
     if (d.name === 'cols') colHead = toks.map((t) => (t === '_' ? '' : t));
@@ -340,8 +341,18 @@ function layoutTable(block, ctx, errors) {
       if (refs.some((r) => !r) || refs.length < 2) { errors.push({ line: d.line, msg: `${d.name}: expected (r,c) -> (r,c) ...` }); continue; }
       if (refs.some((r) => r.rows[0] < start || r.rows[0] > start + R - 1 || r.cols[0] < start || r.cols[0] > start + C - 1)) errors.push({ line: d.line, msg: `${d.name}: a cell is outside rows ${start}..${start + R - 1}, cols ${start}..${start + C - 1}`, warn: true });
       arrows.push({ refs: refs.map((r) => [r.rows[0], r.cols[0]]), heads: d.name === 'arrow', color: strokeOf(args.opts.color, '#000000') });
+    } else if (d.name === 'span') {
+      const args = splitArgs(tokenize(d.rest));
+      const onRows = args.opts.row != null || args.opts.rows != null;
+      const r = parseRange(args.opts.row ?? args.opts.rows ?? args.opts.col ?? args.opts.cols ?? args.pos.shift() ?? '');
+      if (!r) { errors.push({ line: d.line, msg: 'span: expected columns like span: 2..3 {x}, or span: row=2 {A}' }); continue; }
+      if (r[0] < start || r[1] > start + (onRows ? R : C) - 1) { errors.push({ line: d.line, msg: `span: ${onRows ? 'rows' : 'columns'} run from ${start} to ${start + (onRows ? R : C) - 1}`, warn: true }); continue; }
+      const words = ['above', 'below', 'left', 'right', 'square'];
+      spans.push({ r, onRows, side: args.pos.find((p) => words.slice(0, 4).includes(p)), square: args.pos.includes('square'), label: args.opts.label ?? args.pos.filter((p, k) => args.quoted.has(k) || !words.includes(p)).join(' ') });
     }
   }
+  // one header too many names the rows, as with the columns
+  const rowName = rowHead && rowHead.length === R + 1 && !/^-?\d+$/.test(rowHead[0]) ? rowHead.shift() : '';
   if (truthy(o.index)) {
     if (!colHead) colHead = Array.from({ length: C }, (_, k) => String(k + start));
     if (!rowHead) rowHead = Array.from({ length: R }, (_, k) => String(k + start));
@@ -389,14 +400,27 @@ function layoutTable(block, ctx, errors) {
   // headers
   const small = size * (truthy(o.index) ? 0.8 : 1);
   let leftEdge = 0;
+  const topEdge = colHead ? -rowH : 0;
   if (colHead) {
     const offset = colHead.length === C + 1 ? 1 : 0;
     for (let c = 0; c < C; c++) {
       const text = colHead[c + offset];
       if (text) rec.label(text, xs[c] + colW[c] / 2, -rowH / 2, small);
     }
-    if (offset && colHead[0]) rec.labelAt(colHead[0], -size * 0.5, -rowH / 2, small, 'r');
+    if (offset && colHead[0] && !rowName) rec.labelAt(colHead[0], -size * 0.5, -rowH / 2, small, 'r');
+    if (offset && colHead[0] && rowName) {
+      // both names, on either side of a slanted line (a backslash written for that line is dropped)
+      const [cn, rn] = [colHead[0], rowName].map((t) => t.replace(/\\(?:backslash|setminus)(?![A-Za-z])|^[\s\\/]+|[\s\\/]+$/g, '').trim());
+      const [c, r] = [cn, rn].map((t) => labelSize(t, small));
+      const w = Math.max(rowH, c.w + r.w + size * 0.5);
+      const h = Math.max(rowH, (c.h + r.h) * 1.15);
+      rec.line(-w, -h, 0, 0, { width: ctx.lw });
+      rec.label(cn, -c.w / 2 - size * 0.1, -h + c.h / 2, small);
+      rec.label(rn, -w + r.w / 2, -r.h / 2 - size * 0.1, small);
+      leftEdge = -w;
+    }
   }
+  if (rowName && !(colHead && colHead.length === C + 1 && colHead[0])) rec.labelAt(rowName, -size * 0.5, -rowH / 2, small, 'r');
   if (rowHead) {
     rowHead.forEach((text, r) => {
       if (r >= R) return;
@@ -404,6 +428,32 @@ function layoutTable(block, ctx, errors) {
       leftEdge = Math.min(leftEdge, -size * 0.5 - m.w);
     });
   }
+  // braces along columns and rows, outside the headers
+  for (const s of spans) {
+    const m = labelSize(s.label, size);
+    const tip = s.square ? 6 : 12;
+    const draw = { square: s.square, width: ctx.lw };
+    if (s.onRows) {
+      const dir = s.side === 'right' ? 1 : -1;
+      const x = dir > 0 ? W + 4 : -size * 0.5 - Math.max(0, ...(rowHead || []).map((t) => labelSize(t, small).w)) - 4;
+      const [y1, y2] = [(s.r[0] - start) * rowH + 2, (s.r[1] - start + 1) * rowH - 2];
+      // drawn downwards and turned by a quarter
+      rec.raw((svg, dx, dy) => {
+        svg.push(`<g transform="translate(${n2(x + dx)} ${n2((y1 + y2) / 2 + dy)}) rotate(${-90 * dir})">`);
+        brace(svg, -(y2 - y1) / 2, (y2 - y1) / 2, 0, 1, draw);
+        svg.push('</g>');
+      }, x, y1, x + dir * tip, y2);
+      rec.labelAt(s.label, x + dir * (tip + 4), (y1 + y2) / 2, size, dir > 0 ? 'l' : 'r');
+      if (dir < 0) s.edge = x - tip - 4 - m.w;
+    } else {
+      const dir = s.side === 'above' ? -1 : 1;
+      const y = dir > 0 ? H + 4 : topEdge - 2;
+      const [x1, x2] = [xs[s.r[0] - start] + 2, xs[s.r[1] - start + 1] - 2];
+      rec.raw((svg, dx, dy) => brace(svg, x1 + dx, x2 + dx, y + dy, dir, draw), x1, y, x2, y + dir * tip);
+      rec.label(s.label, (x1 + x2) / 2, y + dir * (tip + 3 + m.h / 2), size);
+    }
+  }
+  leftEdge = Math.min(leftEdge, ...spans.map((s) => s.edge || 0));
   if (block.pos[0]) rec.labelAt(block.pos.join(' '), leftEdge - size * 0.7, H / 2, size, 'r');
   // arrows
   for (const a of arrows) {

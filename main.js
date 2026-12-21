@@ -431,9 +431,12 @@ const OPEN = new Set(['(', '[', '{', '⌈', '⌊', '⟨', '|']);
  *  { t: 's', base, sub, sup }       scripts
  *  { t: 'frac', num, den } / { t: 'sqrt', a }
  */
-const STRUCT_COMMANDS = new Set([
+const TEXT_COMMANDS = new Set([
   'text', 'textrm', 'mathrm', 'textup', 'operatorname', 'mbox', 'textnormal', 'textit', 'mathit', 'emph',
-  'textbf', 'mathbf', 'bm', 'boldsymbol', 'textsc', 'mathsc', 'frac', 'dfrac', 'tfrac', 'sqrt', 'overline', 'bar',
+  'textbf', 'mathbf', 'bm', 'boldsymbol', 'textsc', 'mathsc',
+]);
+const STRUCT_COMMANDS = new Set([
+  ...TEXT_COMMANDS, 'frac', 'dfrac', 'tfrac', 'sqrt', 'overline', 'bar',
   'left', 'right', 'big', 'Big', 'bigl', 'bigr', 'mathbb', 'mathcal',
 ]);
 
@@ -456,7 +459,8 @@ function unknownCommands(text) {
 }
 
 function parseLabel(src, mode = 'math') {
-  const s = String(src);
+  // \( \) are LaTeX's other way to write $ $
+  const s = String(src).replace(/\\[()]/g, '$');
   let i = 0;
 
   const readArg = (m, st) => {
@@ -576,6 +580,11 @@ function parseLabel(src, mode = 'math') {
           out.push(base);
           continue;
         }
+      }
+      if (m === 'text' && !/\w/.test(s[i - 1] || '')) {
+        // x_1 in a caption is a variable, with or without dollars; snake_case words stay as they are
+        const v = s.slice(i).match(/^[A-Za-z](?:[_^](?:[A-Za-z0-9]|\{[^{}]*\}))+(?!\w)/);
+        if (v) { i += v[0].length; out.push({ t: 'g', a: parseLabel(v[0], 'math') }); continue; }
       }
       i++;
       if (m === 'text' && ch === '"') continue; // quotes only delimit text
@@ -789,16 +798,20 @@ function atomBox(atom, level) {
 /** Split on top-level `\\` (outside braces). */
 function splitLines(src) {
   const out = [];
-  let depth = 0;
-  let start = 0;
+  const open = []; // the groups around this point, as written: "{" or "\\text{"
+  let line = '';
   const s = String(src);
   for (let i = 0; i < s.length; i++) {
-    if (s[i] === '\\' && s[i + 1] === '\\' && depth === 0) { out.push(s.slice(start, i)); start = i + 2; i++; continue; }
-    if (s[i] === '\\') { i++; continue; }
-    if (s[i] === '{') depth++;
-    else if (s[i] === '}') depth = Math.max(0, depth - 1);
+    // inside plain and text groups, the groups are closed at the break and opened again
+    if (s[i] === '\\' && s[i + 1] === '\\' && open.every((g) => g != null)) { out.push(line + '}'.repeat(open.length)); line = open.join(''); i++; continue; }
+    if (s[i] === '\\') { line += s.slice(i, i + 2); i++; continue; }
+    if (s[i] === '{') {
+      const command = line.match(/\\([A-Za-z]+)$/);
+      open.push(!command ? (/[_^}]$/.test(line) ? null : '{') : TEXT_COMMANDS.has(command[1]) ? `${command[0]}{` : null);
+    } else if (s[i] === '}') open.pop();
+    line += s[i];
   }
-  out.push(s.slice(start));
+  out.push(line);
   return out;
 }
 
@@ -1183,9 +1196,9 @@ function stripComment(line) {
 
 const DIRECTIVES = {
   array: ['shade', 'ptr', 'span', 'bar', 'arc', 'index', 'values', 'color'],
-  table: ['shade', 'cols', 'rows', 'arrow', 'path', 'color'],
+  table: ['shade', 'cols', 'rows', 'arrow', 'path', 'color', 'span'],
   tree: ['level', 'shade', 'color'],
-  graph: ['group', 'rank', 'shade', 'color', 'curve'],
+  graph: ['group', 'rank', 'shade', 'color', 'curve', 'span'],
   list: ['shade', 'names', 'color'],
   chains: ['shade', 'color'],
   plot: ['points', 'bars', 'xticks', 'yticks', 'hline', 'vline'],
@@ -1247,10 +1260,11 @@ function splitArgs(tokens) {
   const quoted = new Set();
   for (const tok of tokens) {
     const m = tok.quoted ? null : tok.text.match(KEYVAL);
-    if (m) opts[m[1].toLowerCase()] = m[2];
+    // "highlight" is the long name of hl
+    if (m) opts[m[1].toLowerCase().replace(/^highlight$/, 'hl')] = m[2];
     else {
       if (tok.quoted) quoted.add(pos.length);
-      pos.push(tok.text);
+      pos.push(!tok.quoted && tok.text === 'highlight' ? 'hl' : tok.text);
     }
   }
   return { pos, opts, quoted };
@@ -1724,6 +1738,7 @@ function layoutTable(block, ctx, errors) {
   let colHead = null;
   let rowHead = null;
   const arrows = [];
+  const spans = [];
   for (const d of block.directives) {
     const toks = tokenize(d.rest.replace(/->/g, ' -> ')).map((t) => t.text);
     if (d.name === 'cols') colHead = toks.map((t) => (t === '_' ? '' : t));
@@ -1747,8 +1762,18 @@ function layoutTable(block, ctx, errors) {
       if (refs.some((r) => !r) || refs.length < 2) { errors.push({ line: d.line, msg: `${d.name}: expected (r,c) -> (r,c) ...` }); continue; }
       if (refs.some((r) => r.rows[0] < start || r.rows[0] > start + R - 1 || r.cols[0] < start || r.cols[0] > start + C - 1)) errors.push({ line: d.line, msg: `${d.name}: a cell is outside rows ${start}..${start + R - 1}, cols ${start}..${start + C - 1}`, warn: true });
       arrows.push({ refs: refs.map((r) => [r.rows[0], r.cols[0]]), heads: d.name === 'arrow', color: strokeOf(args.opts.color, '#000000') });
+    } else if (d.name === 'span') {
+      const args = splitArgs(tokenize(d.rest));
+      const onRows = args.opts.row != null || args.opts.rows != null;
+      const r = parseRange(args.opts.row ?? args.opts.rows ?? args.opts.col ?? args.opts.cols ?? args.pos.shift() ?? '');
+      if (!r) { errors.push({ line: d.line, msg: 'span: expected columns like span: 2..3 {x}, or span: row=2 {A}' }); continue; }
+      if (r[0] < start || r[1] > start + (onRows ? R : C) - 1) { errors.push({ line: d.line, msg: `span: ${onRows ? 'rows' : 'columns'} run from ${start} to ${start + (onRows ? R : C) - 1}`, warn: true }); continue; }
+      const words = ['above', 'below', 'left', 'right', 'square'];
+      spans.push({ r, onRows, side: args.pos.find((p) => words.slice(0, 4).includes(p)), square: args.pos.includes('square'), label: args.opts.label ?? args.pos.filter((p, k) => args.quoted.has(k) || !words.includes(p)).join(' ') });
     }
   }
+  // one header too many names the rows, as with the columns
+  const rowName = rowHead && rowHead.length === R + 1 && !/^-?\d+$/.test(rowHead[0]) ? rowHead.shift() : '';
   if (truthy(o.index)) {
     if (!colHead) colHead = Array.from({ length: C }, (_, k) => String(k + start));
     if (!rowHead) rowHead = Array.from({ length: R }, (_, k) => String(k + start));
@@ -1796,14 +1821,27 @@ function layoutTable(block, ctx, errors) {
   // headers
   const small = size * (truthy(o.index) ? 0.8 : 1);
   let leftEdge = 0;
+  const topEdge = colHead ? -rowH : 0;
   if (colHead) {
     const offset = colHead.length === C + 1 ? 1 : 0;
     for (let c = 0; c < C; c++) {
       const text = colHead[c + offset];
       if (text) rec.label(text, xs[c] + colW[c] / 2, -rowH / 2, small);
     }
-    if (offset && colHead[0]) rec.labelAt(colHead[0], -size * 0.5, -rowH / 2, small, 'r');
+    if (offset && colHead[0] && !rowName) rec.labelAt(colHead[0], -size * 0.5, -rowH / 2, small, 'r');
+    if (offset && colHead[0] && rowName) {
+      // both names, on either side of a slanted line (a backslash written for that line is dropped)
+      const [cn, rn] = [colHead[0], rowName].map((t) => t.replace(/\\(?:backslash|setminus)(?![A-Za-z])|^[\s\\/]+|[\s\\/]+$/g, '').trim());
+      const [c, r] = [cn, rn].map((t) => labelSize(t, small));
+      const w = Math.max(rowH, c.w + r.w + size * 0.5);
+      const h = Math.max(rowH, (c.h + r.h) * 1.15);
+      rec.line(-w, -h, 0, 0, { width: ctx.lw });
+      rec.label(cn, -c.w / 2 - size * 0.1, -h + c.h / 2, small);
+      rec.label(rn, -w + r.w / 2, -r.h / 2 - size * 0.1, small);
+      leftEdge = -w;
+    }
   }
+  if (rowName && !(colHead && colHead.length === C + 1 && colHead[0])) rec.labelAt(rowName, -size * 0.5, -rowH / 2, small, 'r');
   if (rowHead) {
     rowHead.forEach((text, r) => {
       if (r >= R) return;
@@ -1811,6 +1849,32 @@ function layoutTable(block, ctx, errors) {
       leftEdge = Math.min(leftEdge, -size * 0.5 - m.w);
     });
   }
+  // braces along columns and rows, outside the headers
+  for (const s of spans) {
+    const m = labelSize(s.label, size);
+    const tip = s.square ? 6 : 12;
+    const draw = { square: s.square, width: ctx.lw };
+    if (s.onRows) {
+      const dir = s.side === 'right' ? 1 : -1;
+      const x = dir > 0 ? W + 4 : -size * 0.5 - Math.max(0, ...(rowHead || []).map((t) => labelSize(t, small).w)) - 4;
+      const [y1, y2] = [(s.r[0] - start) * rowH + 2, (s.r[1] - start + 1) * rowH - 2];
+      // drawn downwards and turned by a quarter
+      rec.raw((svg, dx, dy) => {
+        svg.push(`<g transform="translate(${n2(x + dx)} ${n2((y1 + y2) / 2 + dy)}) rotate(${-90 * dir})">`);
+        brace(svg, -(y2 - y1) / 2, (y2 - y1) / 2, 0, 1, draw);
+        svg.push('</g>');
+      }, x, y1, x + dir * tip, y2);
+      rec.labelAt(s.label, x + dir * (tip + 4), (y1 + y2) / 2, size, dir > 0 ? 'l' : 'r');
+      if (dir < 0) s.edge = x - tip - 4 - m.w;
+    } else {
+      const dir = s.side === 'above' ? -1 : 1;
+      const y = dir > 0 ? H + 4 : topEdge - 2;
+      const [x1, x2] = [xs[s.r[0] - start] + 2, xs[s.r[1] - start + 1] - 2];
+      rec.raw((svg, dx, dy) => brace(svg, x1 + dx, x2 + dx, y + dy, dir, draw), x1, y, x2, y + dir * tip);
+      rec.label(s.label, (x1 + x2) / 2, y + dir * (tip + 3 + m.h / 2), size);
+    }
+  }
+  leftEdge = Math.min(leftEdge, ...spans.map((s) => s.edge || 0));
   if (block.pos[0]) rec.labelAt(block.pos.join(' '), leftEdge - size * 0.7, H / 2, size, 'r');
   // arrows
   for (const a of arrows) {
@@ -2111,7 +2175,7 @@ function layoutSpace(block) {
 
 const TREE_SHAPES = ['circle', 'box', 'tri', 'none', 'point', 'nil', 'keys', 'ellipse'];
 const TREE_FLAGS = ['circle', 'box', 'tri', 'triangle', 'none', 'point', 'ellipse', 'thick', 'bold', 'dashed', 'noedge', 'loop', 'double', 'gray-edge', 'hl'];
-const TREE_KEYS = ['left', 'right', 'above', 'below', 'edge', 'ecolor', 'fill', 'h', 'w', 'hl'];
+const TREE_KEYS = ['left', 'right', 'above', 'below', 'edge', 'ecolor', 'fill', 'stroke', 'h', 'w', 'hl'];
 
 function parseTreeNodes(block, errors) {
   const roots = [];
@@ -2407,21 +2471,22 @@ function drawTreeNode(rec, n, ctx, keyW, R, o) {
   const size = ctx.size;
   const col = fillFor(n.fill || o.fill, ctx, 'tree');
   const lw = ctx.lw;
-  const stroke = n.flags.has('thick') ? lw : lw;
+  const line = strokeOf(n.opts.stroke);
+  const stroke = n.opts.stroke ? lw * 1.6 : lw;
   const x = n.x;
   const y = n.y;
   switch (n.shape) {
     case 'circle':
-      rec.raw((svg, dx, dy) => svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(n.hw)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(stroke)}"/>`), x - n.hw, y - n.hw, x + n.hw, y + n.hw);
-      if (n.flags.has('double')) rec.raw((svg, dx, dy) => svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(n.hw - 3)}" fill="none" stroke="#000" stroke-width="${n2(lw)}"/>`), x, y, x, y);
+      rec.raw((svg, dx, dy) => svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(n.hw)}" fill="${col.fill}" stroke="${line}" stroke-width="${n2(stroke)}"/>`), x - n.hw, y - n.hw, x + n.hw, y + n.hw);
+      if (n.flags.has('double')) rec.raw((svg, dx, dy) => svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(n.hw - 3)}" fill="none" stroke="${line}" stroke-width="${n2(lw)}"/>`), x, y, x, y);
       rec.label(n.label, x, y, size, col.text);
       break;
     case 'ellipse':
-      rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(n.hw)}" ry="${n2(n.top)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(lw)}"/>`), x - n.hw, y - n.top, x + n.hw, y + n.top);
+      rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(n.hw)}" ry="${n2(n.top)}" fill="${col.fill}" stroke="${line}" stroke-width="${n2(stroke)}"/>`), x - n.hw, y - n.top, x + n.hw, y + n.top);
       rec.label(n.label, x, y, size, col.text);
       break;
     case 'box':
-      rec.rect(x - n.hw, y - n.top, n.hw * 2, n.top * 2, col.fill, { width: lw });
+      rec.rect(x - n.hw, y - n.top, n.hw * 2, n.top * 2, col.fill, { width: stroke, stroke: line });
       rec.label(n.label, x, y, size, col.text);
       break;
     case 'none':
@@ -2536,7 +2601,7 @@ function parseGraph(block, errors) {
     if (node.line) errors.push({ line: entry.line, msg: `Node "${node.id}" declared twice (line ${node.line})` });
     node.line = entry.line;
     for (const k of Object.keys(args.opts)) {
-      if (!['at', 'label', 'left', 'right', 'above', 'below', 'fill', 'r', 'hl'].includes(k)) errors.push({ line: entry.line, msg: `Unknown node option "${k}=" (options: at, label, left, right, above, below, fill, r, hl)`, warn: true });
+      if (!['at', 'label', 'left', 'right', 'above', 'below', 'fill', 'stroke', 'r', 'hl'].includes(k)) errors.push({ line: entry.line, msg: `Unknown node option "${k}=" (options: at, label, left, right, above, below, fill, stroke, r, hl)`, warn: true });
     }
     Object.assign(node.opts, args.opts);
     if (args.opts.r != null) checkNumber('r', args.opts.r, 1, entry.line, errors);
@@ -2588,6 +2653,43 @@ function parseCurve(d, g, errors) {
     return null;
   }
   return c;
+}
+
+/** `span: a b c [-> d] [label] [above|below]`: a brace along a row of nodes, with an arrow from its tip to another node. */
+function parseSpan(d, g, errors) {
+  const s = { ids: [], side: null, square: false, to: null, label: '' };
+  const words = [];
+  let arrow = false;
+  tokenize(d.rest.replace(/->/g, ' -> ')).forEach((t) => {
+    if (t.quoted) words.push(t.text);
+    else if (t.text === '->') arrow = true;
+    else if (t.text === 'above' || t.text === 'below') s.side = t.text;
+    else if (t.text === 'square') s.square = true;
+    else if (!g.nodes.has(t.text)) words.push(t.text);
+    else if (arrow) s.to = t.text;
+    else s.ids.push(t.text);
+  });
+  s.label = words.join(' ');
+  if (s.ids.length) return s;
+  errors.push({ line: d.line, msg: 'span: expected the names of nodes, like span: a b c -> d' });
+  return null;
+}
+
+/** Draw a span; `lead` is the arrow to its target. */
+function drawSpan(rec, s, N, size, lw) {
+  const on = s.ids.map((id) => N.get(id));
+  const to = s.to && N.get(s.to);
+  const [x1, x2] = [Math.min(...on.map((q) => q.px - q.hw)), Math.max(...on.map((q) => q.px + q.hw))];
+  const mid = on.reduce((t, q) => t + q.py, 0) / on.length;
+  const dir = s.side ? (s.side === 'above' ? -1 : 1) : to && to.py < mid ? -1 : 1;
+  const y = (dir < 0 ? Math.min(...on.map((q) => q.py - q.hh)) : Math.max(...on.map((q) => q.py + q.hh))) + dir * size * 0.3;
+  const tip = [(x1 + x2) / 2, y + dir * (s.square ? 6 : 12)];
+  rec.raw((svg, dx, dy) => brace(svg, x1 + dx, x2 + dx, y + dy, dir, { square: s.square, width: lw }), x1, y, x2, tip[1]);
+  if (to) { const t = boundary(to, tip[0], tip[1]); rec.connector(tip[0], tip[1], t[0], t[1], { end: true, width: lw }); }
+  if (s.label) {
+    const m = labelSize(s.label, size);
+    rec.label(s.label, tip[0] + (to ? m.w / 2 + size * 0.5 : 0), tip[1] + dir * (3 + m.h / 2), size);
+  }
 }
 
 /** Bézier segments [c1, c2, p] of a Catmull–Rom spline through `pts`. */
@@ -2999,16 +3101,46 @@ function convexHull(points) {
   return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
-/** Does the line between two nodes pass through the box (cx ± hw, cy ± hh)? */
-function crossesBox({ a, b }, cx, cy, hw, hh) {
+/** Does the segment p–q pass through the box around (cx, cy)? */
+function crossesBox(p, q, cx, cy, hw, hh) {
   let [lo, hi] = [0, 1];
-  for (const [p, d, c, h] of [[a.px, b.px - a.px, cx, hw], [a.py, b.py - a.py, cy, hh]]) {
-    if (Math.abs(d) < 1e-9) { if (Math.abs(p - c) > h) return false; continue; }
-    const [u, v] = [(c - h - p) / d, (c + h - p) / d];
+  for (const [from, d, c, h] of [[p[0], q[0] - p[0], cx, hw], [p[1], q[1] - p[1], cy, hh]]) {
+    if (Math.abs(d) < 1e-9) { if (Math.abs(from - c) > h) return false; continue; }
+    const [u, v] = [(c - h - from) / d, (c + h - from) / d];
     lo = Math.max(lo, Math.min(u, v));
     hi = Math.min(hi, Math.max(u, v));
   }
   return lo < hi;
+}
+
+/**
+ * Give every edge label the first of its spots that is clear of the other labels, the edges and
+ * the nodes; without one, the spot with the least on it. Labels that lie on each other cannot
+ * be read at all, so that counts most. Notes beside nodes choose first, then labels of loops.
+ */
+function placeTags(tags, tracks, nodes, size) {
+  const placed = [];
+  const cost = ({ e, m }, [x, y]) => {
+    let sum = 0;
+    for (const b of placed) if (Math.abs(b.x - x) < (b.w + m.w) / 2 + size * 0.45 && Math.abs(b.y - y) < (b.h + m.h) / 2 - 1) sum += 10;
+    for (const { e: f, pts } of tracks) if (f !== e && pts.some((p, k) => k && crossesBox(pts[k - 1], p, x, y, m.w / 2, m.h / 2 - 1))) sum += 2;
+    // how much of the label lies on a node
+    nodes.forEach((nd) => {
+      const [w, h] = [nd.hw + m.w / 2 - Math.abs(nd.px - x), nd.hh + m.h / 2 - Math.abs(nd.py - y)];
+      if (nd.shape !== 'none' && w > 2 && h > 2) sum += 8 * Math.min(w / m.w, 1) * Math.min(h / m.h, 1);
+    });
+    return sum;
+  };
+  for (const tag of [...tags].sort((a, b) => !!b.note - !!a.note || a.spots.length - b.spots.length)) {
+    let least = Infinity;
+    for (const at of tag.spots) {
+      const c = cost(tag, at);
+      if (c < least) { least = c; tag.at = at; }
+      if (!c) break;
+    }
+    placed.push({ x: tag.at[0], y: tag.at[1], w: tag.m.w, h: tag.m.h });
+  }
+  return tags;
 }
 
 /* ---------------- layout + draw ---------------- */
@@ -3172,9 +3304,13 @@ function layoutGraph(block, ctx, errors) {
   const bandAt = rec.ops.length;
   const bands = new Rec();
   const bandW = size * 0.55;
-  const placed = []; // edge labels so far, to keep them apart
-  const straight = g.edges.filter((e) => e.from !== e.to && !num(e.opts.bend, 0) && !e.flags.has('bend') && (pairs.get(pairKey(e.from, e.to)) === 1 || e.flags.has('straight')))
-    .map((e) => ({ e, a: N.get(e.from), b: N.get(e.to) }));
+  const tracks = []; // where the edges run, as points: { e, pts }
+  const tags = []; // labels to place once all edges are known: { e, m, size, spots } with the usual place first
+  // the other edge of a pair has a bend of its own towards the side this one would take: this one stays straight
+  const bendsOurWay = (e) => g.edges.some((f) => {
+    const bend = num(f.opts.bend, f.flags.has('bend') ? 25 : 0);
+    return f !== e && pairKey(f.from, f.to) === pairKey(e.from, e.to) && (f.from === e.from ? bend > 0 : bend < 0);
+  });
   for (const e of g.edges) {
     const a = N.get(e.from);
     const b = N.get(e.to);
@@ -3229,10 +3365,14 @@ function layoutGraph(block, ctx, errors) {
       }, Math.min(c1[0], c2[0], p1[0]), Math.min(c1[1], c2[1], p1[1]), Math.max(c1[0], c2[0], p2[0]), Math.max(c1[1], c2[1], p2[1]));
       if (e.label) {
         const m = labelSize(e.label, lsize);
-        const apex = a.hw + R * 1.35;
-        const off = Math.abs(Math.cos(ang)) * (m.w / 2) + Math.abs(Math.sin(ang)) * (m.h / 2) + 3;
-        rec.label(e.label, a.px + Math.cos(ang) * (apex + off), a.py + Math.sin(ang) * (apex + off), lsize);
+        const reach = (c, r) => r + Math.abs(Math.cos(c)) * (m.w / 2) + Math.abs(Math.sin(c)) * (m.h / 2) + 3;
+        const spot = (c, r) => [a.px + Math.cos(c) * reach(c, r), a.py + Math.sin(c) * reach(c, r)];
+        // at the tip of the loop, else beside it
+        const beside = [0.75, -0.75].map((d) => spot(ang + d, a.hw + R * 0.95));
+        tags.push({ e, m, size: lsize, spots: [spot(ang, a.hw + R * 1.35), ...beside] });
       }
+      // once round the loop and back to its tip through the middle, so that nothing is put inside
+      tracks.push({ e, pts: [0, 1, 2, 3, 4, 5, 6, 7, 8, 4].map((k) => k / 8).map((u) => [0, 1].map((i) => (1 - u) ** 3 * p1[i] + 3 * u * (1 - u) ** 2 * c1[i] + 3 * u * u * (1 - u) * c2[i] + u ** 3 * p2[i])) });
       continue;
     }
     // bend
@@ -3244,7 +3384,7 @@ function layoutGraph(block, ctx, errors) {
     let angle = 0;
     if (e.opts.bend != null) angle = num(e.opts.bend, 0);
     else if (e.flags.has('bend')) angle = 25;
-    else if (count > 1 && !e.flags.has('straight')) {
+    else if (count > 1 && !e.flags.has('straight') && !(count === 2 && bendsOurWay(e))) {
       // spread parallel edges symmetrically; opposite directions bend apart
       const slot = nth - (count - 1) / 2;
       angle = slot * 30;
@@ -3309,6 +3449,8 @@ function layoutGraph(block, ctx, errors) {
     if (e.hl) bands.connector(s[0], s[1], t[0], t[1], { width: bandW, color: bandOf(e.hl), bend: bendParam });
     const res = e.flags.has('wavy') ? drawWavy(rec, s, angle ? C : null, t, opts, size) : connectorRec(rec, s, t, { ...opts, bend: bendParam });
     if (bendParam) res.mid = [(s[0] + 2 * C[0] + t[0]) / 4, (s[1] + 2 * C[1] + t[1]) / 4];
+    const along = (u) => [0, 1].map((i) => (angle ? (1 - u) ** 2 * s[i] + 2 * u * (1 - u) * C[i] + u * u * t[i] : s[i] + u * (t[i] - s[i])));
+    tracks.push({ e, pts: angle ? Array.from({ length: 13 }, (_, k) => along(k / 12)) : [s, t] });
     if (e.label) {
       const m = labelSize(e.label, lsize);
       if (e.flags.has('inline')) {
@@ -3326,21 +3468,32 @@ function layoutGraph(block, ctx, errors) {
         }
         if (e.flags.has('swap')) { qx = -qx; qy = -qy; }
         const off = Math.abs(qx) * (m.w / 2) + Math.abs(qy) * (m.h / 2) + 3 + (e.hl ? bandW / 2 : 0) + (e.flags.has('wavy') ? size * 0.2 : 0);
-        // two edges that cross in the middle would print their labels on top of each other:
-        // slide this one along its edge until it is clear of the labels so far and of other edges
-        const along = (u) => [0, 1].map((i) => (angle ? (1 - u) ** 2 * s[i] + 2 * u * (1 - u) * C[i] + u * u * t[i] : s[i] + u * (t[i] - s[i])));
-        const spot = (u) => { const p = u === 0.5 ? res.mid : along(u); return [p[0] + qx * off, p[1] + qy * off]; };
-        const free = ([x, y]) => placed.every((b) => Math.abs(b.x - x) >= (b.w + m.w) / 2 + size * 0.45 || Math.abs(b.y - y) >= (b.h + m.h) / 2 - 1)
-          && straight.every((f) => f.e === e || !crossesBox(f, x, y, m.w / 2, m.h / 2 - 1));
-        const [x, y] = [0.5, 0.36, 0.64, 0.27, 0.73].map(spot).find(free) || spot(0.5);
-        placed.push({ x, y, w: m.w, h: m.h });
-        rec.label(e.label, x, y, lsize);
+        // the middle of the edge, else further along it, else on its other side
+        const spot = (u, side) => { const p = u === 0.5 ? res.mid : along(u); return [p[0] + qx * off * side, p[1] + qy * off * side]; };
+        const us = [0.5, 0.36, 0.64, 0.27, 0.73];
+        tags.push({ e, m, size: lsize, spots: [...us.map((u) => spot(u, 1)), ...us.map((u) => spot(u, -1))] });
       }
     }
   }
+  // notes beside nodes: where they are asked for, else a little around the node when an edge runs through them
+  N.forEach((nd) => {
+    const gap = size * 0.3;
+    for (const [side, sx, sy] of [['above', 0, -1], ['below', 0, 1], ['left', -1, 0], ['right', 1, 0]]) {
+      const text = nd.opts[side];
+      if (!text) continue;
+      const m = labelSize(text, size);
+      const [dx, dy] = [nd.hw + gap + m.w / 2, nd.hh + gap + m.h / 2];
+      const at = (x, y) => [nd.px + x * dx, nd.py + y * dy];
+      const round = [-1, 1].map((t) => (sx ? at(sx * 0.8, t * 0.8) : at(t * 0.8, sy * 0.8)));
+      const beyond = nd.shape === 'point' && !['above', 'below', 'left', 'right'].some((o2) => o2 !== side && nd.opts[o2]) ? [at(sy, sx), at(-sy, -sx), at(-sx, -sy)] : [];
+      tags.push({ text, m, size, spots: [at(sx, sy), ...round, ...beyond], note: true });
+    }
+  });
+  placeTags(tags, tracks, N, size).forEach(({ e, text, size: s, at }) => rec.label(text || e.label, at[0], at[1], s));
 
   rec.ops.splice(bandAt, 0, ...bands.ops);
   curves.forEach((c) => drawCurve(rec, c, N, unit, size, lw));
+  block.directives.filter((q) => q.name === 'span').map((d) => parseSpan(d, g, errors)).filter(Boolean).forEach((s) => drawSpan(rec, s, N, size, lw));
 
   // nodes
   for (const id of ids) {
@@ -3349,7 +3502,8 @@ function layoutGraph(block, ctx, errors) {
     const col = fillFor(fillWord, ctx, 'graph');
     const x = nd.px;
     const y = nd.py;
-    const sw = nd.flags.has('thick') ? lw * 2.2 : lw;
+    const sw = nd.flags.has('thick') ? lw * 2.2 : nd.opts.stroke ? lw * 1.6 : lw;
+    const line = strokeOf(nd.opts.stroke);
     if (nd.hl) {
       // a ring around the node
       const pad = size * 0.28;
@@ -3359,15 +3513,15 @@ function layoutGraph(block, ctx, errors) {
     }
     if (nd.shape === 'circle') {
       rec.raw((svg, dx, dy) => {
-        svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(sw)}"/>`);
-        if (nd.double) svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw - 3)}" fill="none" stroke="#000" stroke-width="${n2(lw)}"/>`);
+        svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw)}" fill="${col.fill}" stroke="${line}" stroke-width="${n2(sw)}"/>`);
+        if (nd.double) svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw - 3)}" fill="none" stroke="${line}" stroke-width="${n2(lw)}"/>`);
       }, x - nd.hw, y - nd.hh, x + nd.hw, y + nd.hh);
       rec.label(nd.label, x, y, size, col.text);
     } else if (nd.shape === 'ellipse') {
-      rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(nd.hw)}" ry="${n2(nd.hh)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(sw)}"/>`), x - nd.hw, y - nd.hh, x + nd.hw, y + nd.hh);
+      rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(nd.hw)}" ry="${n2(nd.hh)}" fill="${col.fill}" stroke="${line}" stroke-width="${n2(sw)}"/>`), x - nd.hw, y - nd.hh, x + nd.hw, y + nd.hh);
       rec.label(nd.label, x, y, size, col.text);
     } else if (nd.shape === 'box') {
-      rec.rect(x - nd.hw, y - nd.hh, nd.hw * 2, nd.hh * 2, col.fill, { width: sw });
+      rec.rect(x - nd.hw, y - nd.hh, nd.hw * 2, nd.hh * 2, col.fill, { width: sw, stroke: line });
       rec.label(nd.label, x, y, size, col.text);
     } else if (nd.shape === 'none') {
       rec.label(nd.label, x, y, size, '#000');
@@ -3377,12 +3531,6 @@ function layoutGraph(block, ctx, errors) {
       if (!hasAnn && nd.label) rec.labelAt(nd.label, x + 6, y - size * 0.55, size, 'l');
     }
     if (nd.flags.has('start')) rec.connector(x - nd.hw - size * 2.2, y, x - nd.hw, y, { end: true, width: lw });
-    const ann = nd.opts;
-    const gapA = size * 0.3;
-    if (ann.right) rec.labelAt(ann.right, x + nd.hw + gapA, y, size, 'l');
-    if (ann.left) rec.labelAt(ann.left, x - nd.hw - gapA, y, size, 'r');
-    if (ann.above) { const m = labelSize(ann.above, size); rec.label(ann.above, x, y - nd.hh - gapA - m.h / 2, size); }
-    if (ann.below) { const m = labelSize(ann.below, size); rec.label(ann.below, x, y + nd.hh + gapA + m.h / 2, size); }
     rec.hits.push({ kind: 'gnode', block: block.index, id, x, y, r: Math.max(nd.hw, nd.hh, 6), unit, ux: nd.ux, uy: nd.uy, line: nd.line });
     rec.anchor(id, { kind: nd.shape === 'box' || nd.shape === 'none' ? 'rect' : 'ellipse', cx: x, cy: y, hw: Math.max(nd.hw, 3), hh: Math.max(nd.hh, 3) });
   }
@@ -5605,8 +5753,10 @@ const HELP = [
           ['grid=all|none|outer|rows|cols', { en: 'which lines to draw', zh: '画哪些网格线' }],
           ['brackets  (or matrix)', { en: 'matrix style: no grid, square brackets', zh: '矩阵样式：无网格、方括号' }],
           ['cols: x A B', { en: 'column headers (one extra goes in the corner)', zh: '列表头（多一个时放在左上角）' }],
-          ['rows: 0 1', { en: 'row headers', zh: '行表头' }],
+          ['rows: y 0 1', { en: 'row headers (likewise)', zh: '行表头（同上）' }],
           ['shade: (1,2) (0..1,2) [colour]', { en: 'colour cells or blocks of cells', zh: '给格子或一片格子上色' }],
+          ['span: 3..4 {B} [above|below]', { en: 'brace along columns (Karnaugh maps)', zh: '沿若干列的花括号（卡诺图）' }],
+          ['span: row=2 {A}', { en: 'brace along rows', zh: '沿若干行的花括号' }],
           ['arrow: (2,2) -> (1,1) -> (0,0)', { en: 'arrows between cells; path: draws the same without heads', zh: '格子间的箭头链；path: 同样但不带箭头' }],
         ],
       },
@@ -5630,6 +5780,7 @@ const HELP = [
           ['[G M P]', { en: 'B-tree node; children hang from the key gaps', zh: 'B 树结点，孩子从关键字间隙引出' }],
           ['"α" tri h=1.5 w=1', { en: 'subtree triangle', zh: '子树三角' }],
           ['circle box ellipse none point', { en: 'node shapes; circle is never turned into an ellipse', zh: '结点形状；写了 circle 就不会自动变椭圆' }],
+          ['stroke=red', { en: 'coloured outline instead of a coloured node', zh: '彩色描边（结点本身不上色）' }],
           ['left= right= above= below=', { en: 'notes beside the node (balance factors, heap indices)', zh: '结点四周的注释（平衡因子、堆下标）' }],
           ['edge=0', { en: 'label on the edge from the parent', zh: '父边上的标签' }],
           ['thick dashed noedge ecolor=red', { en: 'style of the edge from the parent', zh: '父边的样式' }],
@@ -5662,11 +5813,13 @@ const HELP = [
           ['x -> x loop=above', { en: 'self loop; side above|below|left|right or an angle (default: where there is room)', zh: '自环；方向 above|below|left|right 或角度（默认放在空位最大的一侧）' }],
           ['id (x,y) label shape colour', { en: 'node line: position in units, y up', zh: '结点行：坐标以单位计，y 向上' }],
           ['above= below= left= right=', { en: 'notes beside a node (d values, names)', zh: '结点四周的注释（d 值、名字）' }],
+          ['stroke=red', { en: 'coloured outline instead of a coloured node', zh: '彩色描边（结点本身不上色）' }],
           ['circle box ellipse point none double start', { en: 'node shapes; start = initial arrow (automata)', zh: '结点形状；start = 初始箭头（自动机）' }],
           ['a@gray', { en: 'colour a node where it is mentioned', zh: '在出现处直接给结点上色' }],
           ['shade: a b gray', { en: 'colour several nodes', zh: '给多个结点上色' }],
           ['group: a b c [colour]', { en: 'shaded region around nodes (SCCs)', zh: '围住一组结点的色块（SCC）' }],
           ['curve: (0,0) (1,1) (3,0) -> red "p"', { en: 'smooth line through points, for a cut or a path drawn beside the graph; arrow, style and label are optional, the ends may be node names', zh: '穿过若干点的光滑曲线，用来画割线或图旁边的路径；箭头、样式、标签可省略，两端可以写结点名' }],
+          ['span: a b c -> d "label" above|below', { en: 'brace along nodes; the arrow from its tip and the label are optional', zh: '沿一排结点的花括号；尖端引出的箭头和标签可省略' }],
           ['rank: a b', { en: 'same layer in the layered layout', zh: '分层布局里放在同一层' }],
           ['layout=auto', { en: 'manual if every node has a position, else layered (directed) or force (undirected)', zh: '所有结点都有坐标时手动；否则有向图分层、无向图力导向' }],
           ['layout=layered dir=right', { en: 'Sugiyama layers; dir=down|up|right|left', zh: '分层布局；dir=down|up|right|left' }],

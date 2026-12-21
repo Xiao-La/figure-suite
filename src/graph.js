@@ -73,7 +73,7 @@ function parseGraph(block, errors) {
     if (node.line) errors.push({ line: entry.line, msg: `Node "${node.id}" declared twice (line ${node.line})` });
     node.line = entry.line;
     for (const k of Object.keys(args.opts)) {
-      if (!['at', 'label', 'left', 'right', 'above', 'below', 'fill', 'r', 'hl'].includes(k)) errors.push({ line: entry.line, msg: `Unknown node option "${k}=" (options: at, label, left, right, above, below, fill, r, hl)`, warn: true });
+      if (!['at', 'label', 'left', 'right', 'above', 'below', 'fill', 'stroke', 'r', 'hl'].includes(k)) errors.push({ line: entry.line, msg: `Unknown node option "${k}=" (options: at, label, left, right, above, below, fill, stroke, r, hl)`, warn: true });
     }
     Object.assign(node.opts, args.opts);
     if (args.opts.r != null) checkNumber('r', args.opts.r, 1, entry.line, errors);
@@ -125,6 +125,43 @@ function parseCurve(d, g, errors) {
     return null;
   }
   return c;
+}
+
+/** `span: a b c [-> d] [label] [above|below]`: a brace along a row of nodes, with an arrow from its tip to another node. */
+function parseSpan(d, g, errors) {
+  const s = { ids: [], side: null, square: false, to: null, label: '' };
+  const words = [];
+  let arrow = false;
+  tokenize(d.rest.replace(/->/g, ' -> ')).forEach((t) => {
+    if (t.quoted) words.push(t.text);
+    else if (t.text === '->') arrow = true;
+    else if (t.text === 'above' || t.text === 'below') s.side = t.text;
+    else if (t.text === 'square') s.square = true;
+    else if (!g.nodes.has(t.text)) words.push(t.text);
+    else if (arrow) s.to = t.text;
+    else s.ids.push(t.text);
+  });
+  s.label = words.join(' ');
+  if (s.ids.length) return s;
+  errors.push({ line: d.line, msg: 'span: expected the names of nodes, like span: a b c -> d' });
+  return null;
+}
+
+/** Draw a span; `lead` is the arrow to its target. */
+function drawSpan(rec, s, N, size, lw) {
+  const on = s.ids.map((id) => N.get(id));
+  const to = s.to && N.get(s.to);
+  const [x1, x2] = [Math.min(...on.map((q) => q.px - q.hw)), Math.max(...on.map((q) => q.px + q.hw))];
+  const mid = on.reduce((t, q) => t + q.py, 0) / on.length;
+  const dir = s.side ? (s.side === 'above' ? -1 : 1) : to && to.py < mid ? -1 : 1;
+  const y = (dir < 0 ? Math.min(...on.map((q) => q.py - q.hh)) : Math.max(...on.map((q) => q.py + q.hh))) + dir * size * 0.3;
+  const tip = [(x1 + x2) / 2, y + dir * (s.square ? 6 : 12)];
+  rec.raw((svg, dx, dy) => brace(svg, x1 + dx, x2 + dx, y + dy, dir, { square: s.square, width: lw }), x1, y, x2, tip[1]);
+  if (to) { const t = boundary(to, tip[0], tip[1]); rec.connector(tip[0], tip[1], t[0], t[1], { end: true, width: lw }); }
+  if (s.label) {
+    const m = labelSize(s.label, size);
+    rec.label(s.label, tip[0] + (to ? m.w / 2 + size * 0.5 : 0), tip[1] + dir * (3 + m.h / 2), size);
+  }
 }
 
 /** Bézier segments [c1, c2, p] of a Catmull–Rom spline through `pts`. */
@@ -536,16 +573,46 @@ function convexHull(points) {
   return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
-/** Does the line between two nodes pass through the box (cx ± hw, cy ± hh)? */
-function crossesBox({ a, b }, cx, cy, hw, hh) {
+/** Does the segment p–q pass through the box around (cx, cy)? */
+function crossesBox(p, q, cx, cy, hw, hh) {
   let [lo, hi] = [0, 1];
-  for (const [p, d, c, h] of [[a.px, b.px - a.px, cx, hw], [a.py, b.py - a.py, cy, hh]]) {
-    if (Math.abs(d) < 1e-9) { if (Math.abs(p - c) > h) return false; continue; }
-    const [u, v] = [(c - h - p) / d, (c + h - p) / d];
+  for (const [from, d, c, h] of [[p[0], q[0] - p[0], cx, hw], [p[1], q[1] - p[1], cy, hh]]) {
+    if (Math.abs(d) < 1e-9) { if (Math.abs(from - c) > h) return false; continue; }
+    const [u, v] = [(c - h - from) / d, (c + h - from) / d];
     lo = Math.max(lo, Math.min(u, v));
     hi = Math.min(hi, Math.max(u, v));
   }
   return lo < hi;
+}
+
+/**
+ * Give every edge label the first of its spots that is clear of the other labels, the edges and
+ * the nodes; without one, the spot with the least on it. Labels that lie on each other cannot
+ * be read at all, so that counts most. Notes beside nodes choose first, then labels of loops.
+ */
+function placeTags(tags, tracks, nodes, size) {
+  const placed = [];
+  const cost = ({ e, m }, [x, y]) => {
+    let sum = 0;
+    for (const b of placed) if (Math.abs(b.x - x) < (b.w + m.w) / 2 + size * 0.45 && Math.abs(b.y - y) < (b.h + m.h) / 2 - 1) sum += 10;
+    for (const { e: f, pts } of tracks) if (f !== e && pts.some((p, k) => k && crossesBox(pts[k - 1], p, x, y, m.w / 2, m.h / 2 - 1))) sum += 2;
+    // how much of the label lies on a node
+    nodes.forEach((nd) => {
+      const [w, h] = [nd.hw + m.w / 2 - Math.abs(nd.px - x), nd.hh + m.h / 2 - Math.abs(nd.py - y)];
+      if (nd.shape !== 'none' && w > 2 && h > 2) sum += 8 * Math.min(w / m.w, 1) * Math.min(h / m.h, 1);
+    });
+    return sum;
+  };
+  for (const tag of [...tags].sort((a, b) => !!b.note - !!a.note || a.spots.length - b.spots.length)) {
+    let least = Infinity;
+    for (const at of tag.spots) {
+      const c = cost(tag, at);
+      if (c < least) { least = c; tag.at = at; }
+      if (!c) break;
+    }
+    placed.push({ x: tag.at[0], y: tag.at[1], w: tag.m.w, h: tag.m.h });
+  }
+  return tags;
 }
 
 /* ---------------- layout + draw ---------------- */
@@ -709,9 +776,13 @@ function layoutGraph(block, ctx, errors) {
   const bandAt = rec.ops.length;
   const bands = new Rec();
   const bandW = size * 0.55;
-  const placed = []; // edge labels so far, to keep them apart
-  const straight = g.edges.filter((e) => e.from !== e.to && !num(e.opts.bend, 0) && !e.flags.has('bend') && (pairs.get(pairKey(e.from, e.to)) === 1 || e.flags.has('straight')))
-    .map((e) => ({ e, a: N.get(e.from), b: N.get(e.to) }));
+  const tracks = []; // where the edges run, as points: { e, pts }
+  const tags = []; // labels to place once all edges are known: { e, m, size, spots } with the usual place first
+  // the other edge of a pair has a bend of its own towards the side this one would take: this one stays straight
+  const bendsOurWay = (e) => g.edges.some((f) => {
+    const bend = num(f.opts.bend, f.flags.has('bend') ? 25 : 0);
+    return f !== e && pairKey(f.from, f.to) === pairKey(e.from, e.to) && (f.from === e.from ? bend > 0 : bend < 0);
+  });
   for (const e of g.edges) {
     const a = N.get(e.from);
     const b = N.get(e.to);
@@ -766,10 +837,14 @@ function layoutGraph(block, ctx, errors) {
       }, Math.min(c1[0], c2[0], p1[0]), Math.min(c1[1], c2[1], p1[1]), Math.max(c1[0], c2[0], p2[0]), Math.max(c1[1], c2[1], p2[1]));
       if (e.label) {
         const m = labelSize(e.label, lsize);
-        const apex = a.hw + R * 1.35;
-        const off = Math.abs(Math.cos(ang)) * (m.w / 2) + Math.abs(Math.sin(ang)) * (m.h / 2) + 3;
-        rec.label(e.label, a.px + Math.cos(ang) * (apex + off), a.py + Math.sin(ang) * (apex + off), lsize);
+        const reach = (c, r) => r + Math.abs(Math.cos(c)) * (m.w / 2) + Math.abs(Math.sin(c)) * (m.h / 2) + 3;
+        const spot = (c, r) => [a.px + Math.cos(c) * reach(c, r), a.py + Math.sin(c) * reach(c, r)];
+        // at the tip of the loop, else beside it
+        const beside = [0.75, -0.75].map((d) => spot(ang + d, a.hw + R * 0.95));
+        tags.push({ e, m, size: lsize, spots: [spot(ang, a.hw + R * 1.35), ...beside] });
       }
+      // once round the loop and back to its tip through the middle, so that nothing is put inside
+      tracks.push({ e, pts: [0, 1, 2, 3, 4, 5, 6, 7, 8, 4].map((k) => k / 8).map((u) => [0, 1].map((i) => (1 - u) ** 3 * p1[i] + 3 * u * (1 - u) ** 2 * c1[i] + 3 * u * u * (1 - u) * c2[i] + u ** 3 * p2[i])) });
       continue;
     }
     // bend
@@ -781,7 +856,7 @@ function layoutGraph(block, ctx, errors) {
     let angle = 0;
     if (e.opts.bend != null) angle = num(e.opts.bend, 0);
     else if (e.flags.has('bend')) angle = 25;
-    else if (count > 1 && !e.flags.has('straight')) {
+    else if (count > 1 && !e.flags.has('straight') && !(count === 2 && bendsOurWay(e))) {
       // spread parallel edges symmetrically; opposite directions bend apart
       const slot = nth - (count - 1) / 2;
       angle = slot * 30;
@@ -846,6 +921,8 @@ function layoutGraph(block, ctx, errors) {
     if (e.hl) bands.connector(s[0], s[1], t[0], t[1], { width: bandW, color: bandOf(e.hl), bend: bendParam });
     const res = e.flags.has('wavy') ? drawWavy(rec, s, angle ? C : null, t, opts, size) : connectorRec(rec, s, t, { ...opts, bend: bendParam });
     if (bendParam) res.mid = [(s[0] + 2 * C[0] + t[0]) / 4, (s[1] + 2 * C[1] + t[1]) / 4];
+    const along = (u) => [0, 1].map((i) => (angle ? (1 - u) ** 2 * s[i] + 2 * u * (1 - u) * C[i] + u * u * t[i] : s[i] + u * (t[i] - s[i])));
+    tracks.push({ e, pts: angle ? Array.from({ length: 13 }, (_, k) => along(k / 12)) : [s, t] });
     if (e.label) {
       const m = labelSize(e.label, lsize);
       if (e.flags.has('inline')) {
@@ -863,21 +940,32 @@ function layoutGraph(block, ctx, errors) {
         }
         if (e.flags.has('swap')) { qx = -qx; qy = -qy; }
         const off = Math.abs(qx) * (m.w / 2) + Math.abs(qy) * (m.h / 2) + 3 + (e.hl ? bandW / 2 : 0) + (e.flags.has('wavy') ? size * 0.2 : 0);
-        // two edges that cross in the middle would print their labels on top of each other:
-        // slide this one along its edge until it is clear of the labels so far and of other edges
-        const along = (u) => [0, 1].map((i) => (angle ? (1 - u) ** 2 * s[i] + 2 * u * (1 - u) * C[i] + u * u * t[i] : s[i] + u * (t[i] - s[i])));
-        const spot = (u) => { const p = u === 0.5 ? res.mid : along(u); return [p[0] + qx * off, p[1] + qy * off]; };
-        const free = ([x, y]) => placed.every((b) => Math.abs(b.x - x) >= (b.w + m.w) / 2 + size * 0.45 || Math.abs(b.y - y) >= (b.h + m.h) / 2 - 1)
-          && straight.every((f) => f.e === e || !crossesBox(f, x, y, m.w / 2, m.h / 2 - 1));
-        const [x, y] = [0.5, 0.36, 0.64, 0.27, 0.73].map(spot).find(free) || spot(0.5);
-        placed.push({ x, y, w: m.w, h: m.h });
-        rec.label(e.label, x, y, lsize);
+        // the middle of the edge, else further along it, else on its other side
+        const spot = (u, side) => { const p = u === 0.5 ? res.mid : along(u); return [p[0] + qx * off * side, p[1] + qy * off * side]; };
+        const us = [0.5, 0.36, 0.64, 0.27, 0.73];
+        tags.push({ e, m, size: lsize, spots: [...us.map((u) => spot(u, 1)), ...us.map((u) => spot(u, -1))] });
       }
     }
   }
+  // notes beside nodes: where they are asked for, else a little around the node when an edge runs through them
+  N.forEach((nd) => {
+    const gap = size * 0.3;
+    for (const [side, sx, sy] of [['above', 0, -1], ['below', 0, 1], ['left', -1, 0], ['right', 1, 0]]) {
+      const text = nd.opts[side];
+      if (!text) continue;
+      const m = labelSize(text, size);
+      const [dx, dy] = [nd.hw + gap + m.w / 2, nd.hh + gap + m.h / 2];
+      const at = (x, y) => [nd.px + x * dx, nd.py + y * dy];
+      const round = [-1, 1].map((t) => (sx ? at(sx * 0.8, t * 0.8) : at(t * 0.8, sy * 0.8)));
+      const beyond = nd.shape === 'point' && !['above', 'below', 'left', 'right'].some((o2) => o2 !== side && nd.opts[o2]) ? [at(sy, sx), at(-sy, -sx), at(-sx, -sy)] : [];
+      tags.push({ text, m, size, spots: [at(sx, sy), ...round, ...beyond], note: true });
+    }
+  });
+  placeTags(tags, tracks, N, size).forEach(({ e, text, size: s, at }) => rec.label(text || e.label, at[0], at[1], s));
 
   rec.ops.splice(bandAt, 0, ...bands.ops);
   curves.forEach((c) => drawCurve(rec, c, N, unit, size, lw));
+  block.directives.filter((q) => q.name === 'span').map((d) => parseSpan(d, g, errors)).filter(Boolean).forEach((s) => drawSpan(rec, s, N, size, lw));
 
   // nodes
   for (const id of ids) {
@@ -886,7 +974,8 @@ function layoutGraph(block, ctx, errors) {
     const col = fillFor(fillWord, ctx, 'graph');
     const x = nd.px;
     const y = nd.py;
-    const sw = nd.flags.has('thick') ? lw * 2.2 : lw;
+    const sw = nd.flags.has('thick') ? lw * 2.2 : nd.opts.stroke ? lw * 1.6 : lw;
+    const line = strokeOf(nd.opts.stroke);
     if (nd.hl) {
       // a ring around the node
       const pad = size * 0.28;
@@ -896,15 +985,15 @@ function layoutGraph(block, ctx, errors) {
     }
     if (nd.shape === 'circle') {
       rec.raw((svg, dx, dy) => {
-        svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(sw)}"/>`);
-        if (nd.double) svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw - 3)}" fill="none" stroke="#000" stroke-width="${n2(lw)}"/>`);
+        svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw)}" fill="${col.fill}" stroke="${line}" stroke-width="${n2(sw)}"/>`);
+        if (nd.double) svg.push(`<circle cx="${n2(x + dx)}" cy="${n2(y + dy)}" r="${n2(nd.hw - 3)}" fill="none" stroke="${line}" stroke-width="${n2(lw)}"/>`);
       }, x - nd.hw, y - nd.hh, x + nd.hw, y + nd.hh);
       rec.label(nd.label, x, y, size, col.text);
     } else if (nd.shape === 'ellipse') {
-      rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(nd.hw)}" ry="${n2(nd.hh)}" fill="${col.fill}" stroke="#000" stroke-width="${n2(sw)}"/>`), x - nd.hw, y - nd.hh, x + nd.hw, y + nd.hh);
+      rec.raw((svg, dx, dy) => svg.push(`<ellipse cx="${n2(x + dx)}" cy="${n2(y + dy)}" rx="${n2(nd.hw)}" ry="${n2(nd.hh)}" fill="${col.fill}" stroke="${line}" stroke-width="${n2(sw)}"/>`), x - nd.hw, y - nd.hh, x + nd.hw, y + nd.hh);
       rec.label(nd.label, x, y, size, col.text);
     } else if (nd.shape === 'box') {
-      rec.rect(x - nd.hw, y - nd.hh, nd.hw * 2, nd.hh * 2, col.fill, { width: sw });
+      rec.rect(x - nd.hw, y - nd.hh, nd.hw * 2, nd.hh * 2, col.fill, { width: sw, stroke: line });
       rec.label(nd.label, x, y, size, col.text);
     } else if (nd.shape === 'none') {
       rec.label(nd.label, x, y, size, '#000');
@@ -914,12 +1003,6 @@ function layoutGraph(block, ctx, errors) {
       if (!hasAnn && nd.label) rec.labelAt(nd.label, x + 6, y - size * 0.55, size, 'l');
     }
     if (nd.flags.has('start')) rec.connector(x - nd.hw - size * 2.2, y, x - nd.hw, y, { end: true, width: lw });
-    const ann = nd.opts;
-    const gapA = size * 0.3;
-    if (ann.right) rec.labelAt(ann.right, x + nd.hw + gapA, y, size, 'l');
-    if (ann.left) rec.labelAt(ann.left, x - nd.hw - gapA, y, size, 'r');
-    if (ann.above) { const m = labelSize(ann.above, size); rec.label(ann.above, x, y - nd.hh - gapA - m.h / 2, size); }
-    if (ann.below) { const m = labelSize(ann.below, size); rec.label(ann.below, x, y + nd.hh + gapA + m.h / 2, size); }
     rec.hits.push({ kind: 'gnode', block: block.index, id, x, y, r: Math.max(nd.hw, nd.hh, 6), unit, ux: nd.ux, uy: nd.uy, line: nd.line });
     rec.anchor(id, { kind: nd.shape === 'box' || nd.shape === 'none' ? 'rect' : 'ellipse', cx: x, cy: y, hw: Math.max(nd.hw, 3), hh: Math.max(nd.hh, 3) });
   }

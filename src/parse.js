@@ -105,9 +105,9 @@ function stripComment(line) {
 
 const DIRECTIVES = {
   array: ['shade', 'ptr', 'span', 'bar', 'arc', 'index', 'values', 'color'],
-  table: ['shade', 'cols', 'rows', 'arrow', 'path', 'color'],
+  table: ['shade', 'cols', 'rows', 'arrow', 'path', 'color', 'span'],
   tree: ['level', 'shade', 'color'],
-  graph: ['group', 'rank', 'shade', 'color', 'curve'],
+  graph: ['group', 'rank', 'shade', 'color', 'curve', 'span'],
   list: ['shade', 'names', 'color'],
   chains: ['shade', 'color'],
   plot: ['points', 'bars', 'xticks', 'yticks', 'hline', 'vline'],
@@ -169,10 +169,11 @@ function splitArgs(tokens) {
   const quoted = new Set();
   for (const tok of tokens) {
     const m = tok.quoted ? null : tok.text.match(KEYVAL);
-    if (m) opts[m[1].toLowerCase()] = m[2];
+    // "highlight" is the long name of hl
+    if (m) opts[m[1].toLowerCase().replace(/^highlight$/, 'hl')] = m[2];
     else {
       if (tok.quoted) quoted.add(pos.length);
-      pos.push(tok.text);
+      pos.push(!tok.quoted && tok.text === 'highlight' ? 'hl' : tok.text);
     }
   }
   return { pos, opts, quoted };

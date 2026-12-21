@@ -214,6 +214,57 @@ const L = (src) => {
 const warns = (r) => r.errors.map((e) => e.msg).join('; ');
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
 
+// headers, line breaks and captions as models write them
+{
+  const t = L('table\n  cols: BC 00 01\n  rows: A 0 1\n  0 1\n  1 0');
+  const at = (x) => t.labels.filter((l) => l.text === x);
+  check('a row header too many names the rows', at('A').length === 1 && at('A')[0].y < 0 && at('BC')[0].y < at('A')[0].y && at('1').some((l) => l.x < 0 && l.y > 28), JSON.stringify(t.labels));
+  const plain = L('table\n  rows: 0 1\n  5');
+  check('numbers alone are no name', plain.labels.some((l) => l.text === '0' && l.y > 0));
+  const lines = (x) => { const b = api.typeset(x); return b.asc + b.desc; };
+  check('line break inside braces', lines('{a \\\\ b}') > 1.5 && lines('\\text{a \\\\ b}') > 1.5 && lines('{a \\\\ b}') === lines('a \\\\ b'));
+  check('no break inside a fraction', lines('\\frac{a \\\\ b}{c}') < 2.5);
+  const sub = (x) => JSON.stringify(api.parseLabel(x, 'text')).includes('"t":"s"');
+  check('a variable in a caption gets its subscript', sub('M_1') && sub('(a) K_{2,3}') && !sub('S_idle') && !sub('my_var') && !sub('a_bc'));
+}
+
+// braces along nodes, columns and rows; outlines; notes out of the way of edges
+{
+  const g = L('graph\n  a (0,1) stroke=red\n  b (1,1)\n  c (0.5,-1)\n  span: a b -> c "k"');
+  check('span in a graph', !warns(g) && g.labels.some((l) => l.text === 'k') && /<path d="M[^"]*Q[^"]*Q/.test(g.svg) && /Z" fill/.test(g.svg), warns(g) + g.svg.length);
+  check('coloured outline keeps the node white', /fill="#ffffff" stroke="#(?!000)[0-9a-f]{6}"/.test(g.svg));
+  check('coloured outline in a tree', /fill="#ffffff" stroke="#(?!000)[0-9a-f]{6}"/.test(L('tree\n  1 stroke=blue').svg));
+  const t = L('table\n  cols: Bx 00 01 11 10\n  rows: A 0 1\n  0 1 1 0\n  1 0 0 1\n  span: 3..4 B above\n  span: 2..3 x\n  span: row=2 Q');
+  const at = (x) => t.labels.find((l) => l.text === x);
+  check('spans of a table', !warns(t) && at('B').y < -28 && at('x').y > 56 && at('Q').x < 0 && at('Q').y > 28, `${warns(t)} ${JSON.stringify(['B', 'x', 'Q'].map(at))}`);
+  check('span outside the table warns', /columns run from 1 to 4/.test(warns(L('table\n  0 1 1 0\n  span: 3..5 {B}'))));
+  const loop = L('graph\n  v (0,0) "" point above=a\n  v -> v loop=above');
+  check('a note makes room for a loop', Math.abs(loop.labels.find((l) => l.text === 'a').x) > 5, JSON.stringify(loop.labels));
+}
+
+// \( \) as math delimiters; the backslash drawn for a corner's slanted line
+{
+  const glyphs = (x) => (L(`graph\n  a\npanel ${x}`).svg.match(/<(?:path|use|text)\b/g) || []).length;
+  check('\\( \\) work like $', glyphs('\\(G_1\\)') === glyphs('$G_1$'), `${glyphs('\\(G_1\\)')} ${glyphs('$G_1$')}`);
+  const k = L('table\n  cols: "Bx \\backslash" 00 01\n  rows: A 0 1\n  0 1\n  1 0');
+  check('corner drops a written backslash', k.labels.some((l) => l.text === 'Bx'), JSON.stringify(k.labels.map((l) => l.text)));
+}
+
+// highlight is another name of hl
+{
+  const g = L('graph\n  a (0,0)\n  b (2,0)\n  a -> b "0/0" highlight\n  b -> a "1/1" bend=20 highlight=orange');
+  check('highlight works like hl', !warns(g) && !g.labels.some((l) => /highlight/.test(l.text)) && g.svg.length > L('graph\n  a (0,0)\n  b (2,0)\n  a -> b "0/0"\n  b -> a "1/1" bend=20').svg.length && g.labels.some((l) => l.text === '0/0'), `${warns(g)} ${JSON.stringify(g.labels.map((l) => l.text))}`);
+}
+
+// edge labels keep clear of each other and of curved edges
+{
+  const g = L('graph\n  A (0,0)\n  B (2,0)\n  C (4,0)\n  D (6,0)\n  A -> B p\n  B -> C q\n  C -> C r loop=above\n  B -> A s bend=-25\n  D -> B t bend=-25\n  D -> A u bend=-40');
+  const tags = g.labels.filter((l) => /^[p-u]$/.test(l.text));
+  check('edge labels do not lie on each other', tags.length === 6 && tags.every((a) => tags.every((b) => a === b || Math.hypot(a.x - b.x, a.y - b.y) > 9)), JSON.stringify(tags));
+  const p = tags.find((l) => l.text === 'p'); const q = tags.find((l) => l.text === 'q');
+  check('beside a bent edge on its side, the other one is straight', near(p.y, q.y), `${p.y} ${q.y}`);
+}
+
 // links
 {
   const f = api.parseFigure('array P id=P\n  1 2\nlist L\n  a b\nlink P[1] -> L[2] "next"\nlink\n  P[2] -> L[1] dashed');

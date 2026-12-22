@@ -4,6 +4,8 @@
 
 [English](README.md)
 
+界面语言跟随 Obsidian：中文界面下，命令、菜单和设置都显示中文。本文用英文名称指代它们。
+
 ![用 Figure Suite 画的六张图：数组划分、红黑树、最短路、LCS 表、拉链散列表、AVL 树](docs/showcase.png)
 
 ![用 Figure Suite 画的六张理论图：NFA、图灵机纸带、Hasse 图、语法分析树、马尔可夫链、CYK 表](docs/theory.png)
@@ -18,6 +20,9 @@
 - 工具栏：模板（模糊搜索，41 个，覆盖下面所有类型；回车替换当前源码，可 Cmd/Ctrl+Z 撤销，Shift+回车追加为新块）、清空、语法速查、缩放（Ctrl/Cmd+滚轮也可以）、适应窗口。
 - **语法速查**：分章节的完整参考，顶部可以按章节跳转、按关键词搜索；每个示例都有「插入」按钮，点一下追加到源码末尾。默认跟随 Obsidian 的界面语言（中文 / English），右上角可以切换，设置里也可以固定。
 - **拖动图（graph）的结点**：坐标自动写回源码（吸附 0.1，按住 Alt 不吸附），整次拖动只算一步撤销。
+- **点击图形编辑**：点图上的格子、结点或边，左边会选中对应的源码，旁边弹出小框，可以直接改文字、选颜色；双击进入文字框。
+- **自动补全**：输入块类型、选项、标志和颜色时给出候选和说明，<kbd>Tab</kbd> 采用，<kbd>↑</kbd> <kbd>↓</kbd> 选择，<kbd>Esc</kbd> 收起，<kbd>Ctrl</kbd>+空格随时打开。
+- **历史草稿**：清空、换模板或放弃修改时，原来的内容留在工具栏的「Earlier drafts」里，最多 10 份；设置里可以全部删除。
 - 底部：文件名、格式（PNG/SVG）、PNG 倍率；`Copy PNG`、`Copy SVG`、`Save file`（只存附件并复制嵌入链接）、`Insert`（存到附件目录，在光标处单独一行插入 `![[x.png|宽度]]`）。没有打开的笔记编辑器时（例如阅读视图），主按钮变成 `Save & copy link`。`Cmd/Ctrl+Enter` = 主按钮。
 - 有未保存内容时按 Esc / 点关闭，会先弹出确认条：继续编辑 / 关闭（内容留作草稿）/ 直接保存。
 - **再编辑**：鼠标移到笔记里的图上，右上角出现铅笔图标（编辑模式下合并在 Obsidian 自带的图片按钮里；阅读模式是「Edit」按钮）；或者光标放在图片链接那一行运行「Edit figure at cursor」/ 右键「Edit figure」；文件列表里右键 png/svg 也有「Edit with Figure Suite」。保存时原地覆盖文件；所有引用这张图、且宽度还是旧的 1× 宽度的链接会改成新宽度（手动改过的宽度不动）。
@@ -244,20 +249,24 @@ figure-suite/
 │   ├── plot.js            ← 表达式求值 + 函数图
 │   ├── seq.js / timeline.js / sets.js
 │   ├── compose.js         ← 面板组合
-│   ├── edit.js            ← 拖动结点后改写源码
+│   ├── edit.js            ← 拖动结点、点击图形后改写源码
 │   ├── templates.js       ← 41 个模板
 │   ├── help.js            ← 语法速查（中英双语数据）
 │   ├── export.js          ← PNG 光栅化、PNG iTXt / SVG metadata 存源码、剪贴板
+│   ├── complete.js / suggest.js ← 自动补全：候选内容、候选列表
+│   ├── i18n.js / zh.js    ← 界面语言：T('英文')，中文译文
 │   ├── panel.js           ← 弹出面板
 │   └── main.js            ← 命令、菜单、悬停编辑按钮、设置
 └── tests/
-    ├── harness.js
-    └── test-engine.js
+    ├── harness.js / scan-texts.js
+    ├── test-engine.js
+    └── test-i18n.js
 ```
 
 ```bash
 python3 build.py          # 构建（字体有变化时自动重新子集化）
 node tests/test-engine.js # 解析、标签、所有模板和速查示例、拖动写回、PNG/SVG 源码往返
+node tests/test-i18n.js   # 每条界面文字都有中文
 ```
 
 ## 说明

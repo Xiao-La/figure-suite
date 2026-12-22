@@ -12,6 +12,7 @@ const DEFAULT_SETTINGS = {
   insertWidth: true,
   listFill: 'light',
   draft: '',
+  drafts: [],
   helpLanguage: 'auto',
 };
 
@@ -20,11 +21,11 @@ class FigureSuitePlugin extends Plugin {
     await this.loadSettings();
     this.sourceCache = new Map(); // path → { mtime, has }
 
-    this.addRibbonIcon('shapes', 'New figure', () => this.openNew());
-    this.addCommand({ id: 'new-figure', name: 'New figure', callback: () => this.openNew() });
+    this.addRibbonIcon('shapes', T('New figure'), () => this.openNew());
+    this.addCommand({ id: 'new-figure', name: T('New figure'), callback: () => this.openNew() });
     this.addCommand({
       id: 'edit-figure-at-cursor',
-      name: 'Edit figure at cursor',
+      name: T('Edit figure at cursor'),
       editorCheckCallback: (checking, editor, view) => {
         const hit = this.embedAtCursor(editor, view.file);
         if (checking) return !!hit;
@@ -42,29 +43,29 @@ class FigureSuitePlugin extends Plugin {
     };
     this.addCommand({
       id: 'copy-figure-as-png',
-      name: 'Copy figure at cursor as PNG',
+      name: T('Copy figure at cursor as PNG'),
       editorCheckCallback: (checking, editor, view) => svgAtCursor(checking, editor, view, (f) => this.copyAsPng(f)),
     });
     this.addCommand({
       id: 'save-figure-as-png',
-      name: 'Save PNG copy of figure at cursor',
+      name: T('Save PNG copy of figure at cursor'),
       editorCheckCallback: (checking, editor, view) => svgAtCursor(checking, editor, view, (f) => this.savePngCopy(f)),
     });
 
     this.registerEvent(this.app.workspace.on('editor-menu', (menu, editor, view) => {
       const hit = this.embedAtCursor(editor, view.file);
       if (hit) {
-        menu.addItem((item) => item.setTitle('Edit figure').setIcon('shapes').onClick(() => this.openEdit(hit.file)));
-        if (hit.file.extension === 'svg') menu.addItem((item) => item.setTitle('Copy figure as PNG').setIcon('copy').onClick(() => this.copyAsPng(hit.file)));
-      } else menu.addItem((item) => item.setTitle('Insert figure…').setIcon('shapes').onClick(() => this.openNew()));
+        menu.addItem((item) => item.setTitle(T('Edit figure')).setIcon('shapes').onClick(() => this.openEdit(hit.file)));
+        if (hit.file.extension === 'svg') menu.addItem((item) => item.setTitle(T('Copy figure as PNG')).setIcon('copy').onClick(() => this.copyAsPng(hit.file)));
+      } else menu.addItem((item) => item.setTitle(T('Insert figure…')).setIcon('shapes').onClick(() => this.openNew()));
     }));
     // also the menu of an image in a note (right-click the picture), the file list, and links
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
       if (!(file instanceof TFile) || !['png', 'svg'].includes(file.extension)) return;
-      menu.addItem((item) => item.setTitle('Edit with Figure Suite').setIcon('shapes').onClick(() => this.openEdit(file)));
+      menu.addItem((item) => item.setTitle(T('Edit with Figure Suite')).setIcon('shapes').onClick(() => this.openEdit(file)));
       if (file.extension !== 'svg') return;
-      menu.addItem((item) => item.setTitle('Copy as PNG').setIcon('copy').onClick(() => this.copyAsPng(file)));
-      menu.addItem((item) => item.setTitle('Save PNG copy').setIcon('image-down').onClick(() => this.savePngCopy(file)));
+      menu.addItem((item) => item.setTitle(T('Copy as PNG')).setIcon('copy').onClick(() => this.copyAsPng(file)));
+      menu.addItem((item) => item.setTitle(T('Save PNG copy')).setIcon('image-down').onClick(() => this.savePngCopy(file)));
     }));
 
     // hover "Edit" button on embedded figures (reading view and live preview)
@@ -108,6 +109,7 @@ class FigureSuitePlugin extends Plugin {
       open: async (source) => {
         const target = this.activeTarget();
         if (!(await this.ready())) return false;
+        this.keepDraft(this.settings.draft); // the new figure becomes the draft
         const modal = new FigureModal(this, { source: String(source || ''), target });
         modal.open();
         return {
@@ -121,6 +123,8 @@ class FigureSuitePlugin extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const { drafts } = this.settings;
+    this.settings.drafts = (Array.isArray(drafts) ? drafts : []).filter((d) => d && typeof d.text === 'string').slice(0, DRAFT_LIMIT);
   }
 
   /** data.json changed on disk (sync, or edited by hand): pick it up without a reload. */
@@ -138,10 +142,10 @@ class FigureSuitePlugin extends Plugin {
     try {
       const out = await this.pngOf(file);
       await copyPng(out.bytes);
-      new Notice(`Copied ${file.name} as PNG (${out.scale}×)`);
+      new Notice(T(`Copied ${file.name} as PNG (${out.scale}×)`));
     } catch (err) {
       console.error(err);
-      new Notice(`Could not copy ${file.name} as PNG: ${err.message || err}`);
+      new Notice(T(`Could not copy ${file.name} as PNG: ${err.message || err}`));
     }
   }
 
@@ -153,10 +157,10 @@ class FigureSuitePlugin extends Plugin {
       let path = `${dir}${file.basename}.png`;
       for (let i = 1; this.app.vault.getAbstractFileByPath(path); i++) path = `${dir}${file.basename} ${i}.png`;
       const saved = await this.app.vault.createBinary(path, out.bytes.buffer.slice(out.bytes.byteOffset, out.bytes.byteOffset + out.bytes.byteLength));
-      new Notice(`Saved ${saved.path} (${out.scale}×)`);
+      new Notice(T(`Saved ${saved.path} (${out.scale}×)`));
     } catch (err) {
       console.error(err);
-      new Notice(`Could not save a PNG copy of ${file.name}: ${err.message || err}`);
+      new Notice(T(`Could not save a PNG copy of ${file.name}: ${err.message || err}`));
     }
   }
 
@@ -164,8 +168,25 @@ class FigureSuitePlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
+  /** Put a figure that is about to be replaced among the earlier drafts. */
+  keepDraft(text) {
+    this.settings.drafts = withDraft(this.settings.drafts, text, Date.now());
+    this.saveSoon();
+  }
+
+  /** This figure is in a file now: no need to keep it as a draft. */
+  dropDraft(text) {
+    const clean = text.trimEnd();
+    this.settings.drafts = this.settings.drafts.filter((d) => d.text !== clean);
+    this.saveSoon();
+  }
+
   saveDraft(text) {
     this.settings.draft = text;
+    this.saveSoon();
+  }
+
+  saveSoon() {
     window.clearTimeout(this.draftTimer);
     this.draftTimer = window.setTimeout(() => { this.draftTimer = null; this.saveSettings(); }, 500);
   }
@@ -227,7 +248,7 @@ class FigureSuitePlugin extends Plugin {
     const target = this.activeTarget();
     const source = await this.readSource(file);
     if (source == null) {
-      new Notice(`${file.name} was not made with Figure Suite (no embedded source).`);
+      new Notice(T(`${file.name} was not made with Figure Suite (no embedded source).`));
       return;
     }
     if (!(await this.ready())) return;
@@ -242,7 +263,7 @@ class FigureSuitePlugin extends Plugin {
       return true;
     } catch (err) {
       console.error(err);
-      new Notice(`Figure Suite: could not load its fonts (${err.message || err})`);
+      new Notice(T(`Figure Suite: could not load its fonts (${err.message || err})`));
       return false;
     }
   }
@@ -357,11 +378,11 @@ class FigureSuitePlugin extends Plugin {
       const actions = embed.querySelector(':scope > .embed-actions');
       let btn;
       if (actions) {
-        btn = createDiv({ cls: 'embed-action fs-edit-action', attr: { 'aria-label': 'Edit figure' } });
+        btn = createDiv({ cls: 'embed-action fs-edit-action', attr: { 'aria-label': T('Edit figure') } });
         setIcon(btn, 'pencil');
         actions.prepend(btn);
       } else {
-        btn = embed.createEl('button', { cls: 'fs-edit-btn', text: 'Edit', attr: { 'aria-label': 'Edit figure' } });
+        btn = embed.createEl('button', { cls: 'fs-edit-btn', text: T('Edit'), attr: { 'aria-label': T('Edit figure') } });
         embed.addClass('fs-has-edit');
       }
       btn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
@@ -389,31 +410,39 @@ class FigureSettingTab extends PluginSettingTab {
     const s = this.plugin.settings;
     const save = () => this.plugin.saveSettings();
     containerEl.empty();
-    new Setting(containerEl).setName('Export').setHeading();
-    new Setting(containerEl).setName('Default format').setDesc('Format for new figures. SVG stays sharp at any zoom and in PDF export; PNG works everywhere (Pandoc, Word, chat apps). An SVG figure can still be copied or saved as PNG from its right-click menu.')
+    new Setting(containerEl).setName(T('Export')).setHeading();
+    new Setting(containerEl).setName(T('Default format')).setDesc(T('Format for new figures. SVG stays sharp at any zoom and in PDF export; PNG works everywhere (Pandoc, Word, chat apps). An SVG figure can still be copied or saved as PNG from its right-click menu.'))
       .addDropdown((d) => d.addOptions({ png: 'PNG', svg: 'SVG' }).setValue(s.format).onChange((v) => { s.format = v; save(); }));
-    new Setting(containerEl).setName('PNG resolution').setDesc('Pixel density of PNG exports, including “Copy as PNG” of SVG figures. Inserted links get the 1× width so the figure keeps its size in the note.')
+    new Setting(containerEl).setName(T('PNG resolution')).setDesc(T('Pixel density of PNG exports, including “Copy as PNG” of SVG figures. Inserted links get the 1× width so the figure keeps its size in the note.'))
       .addDropdown((d) => d.addOptions({ 1: '1×', 2: '2×', 3: '3×', 4: '4×' }).setValue(String(s.pngScale)).onChange((v) => { s.pngScale = Number(v); save(); }));
-    new Setting(containerEl).setName('Appearance').setHeading();
-    new Setting(containerEl).setName('Background').setDesc('White reads well in dark themes too; transparent blends into light notes.')
-      .addDropdown((d) => d.addOptions({ white: 'White', transparent: 'Transparent' }).setValue(s.background).onChange((v) => { s.background = v; save(); }));
-    new Setting(containerEl).setName('Font size').setDesc('Label size in px (a figure can override it with `figure size=…`).')
+    new Setting(containerEl).setName(T('Appearance')).setHeading();
+    new Setting(containerEl).setName(T('Background')).setDesc(T('White reads well in dark themes too; transparent blends into light notes.'))
+      .addDropdown((d) => d.addOptions({ white: T('White'), transparent: T('Transparent') }).setValue(s.background).onChange((v) => { s.background = v; save(); }));
+    new Setting(containerEl).setName(T('Font size')).setDesc(T('Label size in px (a figure can override it with `figure size=…`).'))
       .addText((t) => t.setValue(String(s.fontSize)).onChange((v) => {
         const n = Number(v);
         t.inputEl.toggleClass('fs-invalid', !(n >= 6 && n <= 60));
         if (n >= 6 && n <= 60) { s.fontSize = n; save(); }
       }));
-    new Setting(containerEl).setName('Linked-list fill').setDesc('Default fill of list / chain records (CLRS uses light gray).')
-      .addDropdown((d) => d.addOptions({ light: 'Light gray', white: 'White', shade: 'Gray' }).setValue(s.listFill).onChange((v) => { s.listFill = v; save(); }));
-    new Setting(containerEl).setName('Files and links').setHeading();
-    new Setting(containerEl).setName('File name prefix').addText((t) => t.setValue(s.prefix).onChange((v) => { s.prefix = v.trim() || 'figure'; save(); }));
-    new Setting(containerEl).setName('Embed source in images').setDesc('Store the figure source inside the PNG / SVG so it can be reopened with “Edit figure”.')
+    new Setting(containerEl).setName(T('Linked-list fill')).setDesc(T('Default fill of list / chain records (CLRS uses light gray).'))
+      .addDropdown((d) => d.addOptions({ light: T('Light gray'), white: T('White'), shade: T('Gray') }).setValue(s.listFill).onChange((v) => { s.listFill = v; save(); }));
+    new Setting(containerEl).setName(T('Files and links')).setHeading();
+    new Setting(containerEl).setName(T('File name prefix')).addText((t) => t.setValue(s.prefix).onChange((v) => { s.prefix = v.trim() || 'figure'; save(); }));
+    new Setting(containerEl).setName(T('Embed source in images')).setDesc(T('Store the figure source inside the PNG / SVG so it can be reopened with “Edit figure”.'))
       .addToggle((t) => t.setValue(s.embedSource).onChange((v) => { s.embedSource = v; save(); }));
-    new Setting(containerEl).setName('Insert width in links').setDesc('Add |width to inserted PNG links so high-resolution images display at their natural size.')
+    new Setting(containerEl).setName(T('Insert width in links')).setDesc(T('Add |width to inserted PNG links so high-resolution images display at their natural size.'))
       .addToggle((t) => t.setValue(s.insertWidth).onChange((v) => { s.insertWidth = v; save(); }));
-    new Setting(containerEl).setName('Panel').setHeading();
-    new Setting(containerEl).setName('Syntax reference language').setDesc('Language of the built-in syntax reference. Auto follows Obsidian’s language.')
-      .addDropdown((d) => d.addOptions({ auto: 'Auto', en: 'English', zh: '中文' }).setValue(s.helpLanguage || 'auto').onChange((v) => { s.helpLanguage = v; save(); }));
+    new Setting(containerEl).setName(T('Panel')).setHeading();
+    new Setting(containerEl).setName(T('Syntax reference language')).setDesc(T('Language of the built-in syntax reference. Auto follows Obsidian’s language.'))
+      .addDropdown((d) => d.addOptions({ auto: T('Auto'), en: 'English', zh: '中文' }).setValue(s.helpLanguage || 'auto').onChange((v) => { s.helpLanguage = v; save(); }));
+    const drafts = new Setting(containerEl).setName(T('Earlier drafts'));
+    const showDrafts = () => drafts.setDesc(T(`The last ${DRAFT_LIMIT} figures that were replaced before they were saved, under the history button of the panel. Kept now: ${s.drafts.length}.`));
+    showDrafts();
+    drafts.addButton((b) => b.setButtonText(T('Delete all')).onClick(async () => {
+      s.drafts = [];
+      await save();
+      showDrafts();
+    }));
   }
 }
 

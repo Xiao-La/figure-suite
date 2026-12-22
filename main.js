@@ -5,6 +5,7 @@
 const {
   Plugin,
   Modal,
+  Scope,
   FuzzySuggestModal,
   Notice,
   MarkdownView,
@@ -15,6 +16,296 @@ const {
   normalizePath,
   getLinkpath,
 } = require('obsidian');
+
+// Interface language: T('English text') gives the Chinese text when Obsidian runs in Chinese.
+// The English text is the key of ZH (zh.js). `{}` in a key stands for a part that varies; the
+// Chinese text takes the parts back as {1}, {2} …, and {1T} translates that part as well.
+
+/** Obsidian's interface language: 'zh' or 'en'. */
+function uiLanguage() {
+  let l = '';
+  try {
+    const obs = require('obsidian');
+    if (typeof obs.getLanguage === 'function') l = obs.getLanguage(); // Obsidian 1.8.7+
+    else if (obs.moment) l = obs.moment.locale(); // older: moment follows the interface language
+  } catch (e) { /* fall back to English */ }
+  return String(l || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+}
+
+const I18N = { lang: null, patterns: null };
+
+function T(text) {
+  if (I18N.lang == null) I18N.lang = uiLanguage(); // a new language needs a restart anyway
+  if (I18N.lang !== 'zh' || typeof text !== 'string') return text;
+  if (Object.prototype.hasOwnProperty.call(ZH, text)) return ZH[text];
+  if (!I18N.patterns) {
+    // The most specific first.
+    I18N.patterns = Object.keys(ZH).filter((key) => key.includes('{}'))
+      .sort((a, b) => b.replace(/\{\}/g, '').length - a.replace(/\{\}/g, '').length)
+      .map((key) => [new RegExp(`^${key.split('{}').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([\\s\\S]*?)')}$`), ZH[key]]);
+  }
+  for (const [pattern, zh] of I18N.patterns) {
+    const m = pattern.exec(text);
+    if (m) return zh.replace(/\{(\d)(T?)\}/g, (_, n, again) => (again ? T(m[n]) : m[n]));
+  }
+  return text;
+}
+
+// Chinese interface texts, by their English ones (see i18n.js).
+const ZH = {
+  /* ---- commands, menus, notices ---- */
+  'New figure': '新建图形',
+  'Edit figure at cursor': '编辑光标处的图形',
+  'Copy figure at cursor as PNG': '将光标处的图形复制为 PNG',
+  'Save PNG copy of figure at cursor': '将光标处的图形另存为 PNG',
+  'Edit figure': '编辑图形',
+  'Copy figure as PNG': '将图形复制为 PNG',
+  'Insert figure…': '插入图形…',
+  'Edit with Figure Suite': '用 Figure Suite 编辑',
+  'Copy as PNG': '复制为 PNG',
+  'Save PNG copy': '另存为 PNG',
+  Edit: '编辑',
+  'Copied {} as PNG ({}×)': '已将 {1} 复制为 PNG（{2}×）',
+  'Could not copy {} as PNG: {}': '无法将 {1} 复制为 PNG：{2T}',
+  'Saved {} ({}×)': '已保存 {1}（{2}×）',
+  'Could not save a PNG copy of {}: {}': '无法将 {1} 另存为 PNG：{2T}',
+  '{} was not made with Figure Suite (no embedded source).': '{1} 不是用 Figure Suite 制作的（其中没有图形源码）。',
+  'Figure Suite: could not load its fonts ({})': 'Figure Suite：无法加载字体（{1}）',
+  'Figure Suite: {}': 'Figure Suite：{1T}',
+
+  /* ---- settings ---- */
+  Export: '导出',
+  'Default format': '默认格式',
+  'Format for new figures. SVG stays sharp at any zoom and in PDF export; PNG works everywhere (Pandoc, Word, chat apps). An SVG figure can still be copied or saved as PNG from its right-click menu.':
+    '新图形的格式。SVG 在任意缩放和 PDF 导出中都清晰；PNG 到处可用（Pandoc、Word、聊天软件）。SVG 图形仍可从右键菜单复制或另存为 PNG。',
+  'PNG resolution': 'PNG 分辨率',
+  'Pixel density of PNG exports, including “Copy as PNG” of SVG figures. Inserted links get the 1× width so the figure keeps its size in the note.':
+    '导出 PNG 的像素密度，也用于 SVG 图形的“复制为 PNG”。插入的链接会带上 1× 宽度，图形在笔记中的大小不变。',
+  Appearance: '外观',
+  Background: '背景',
+  'White reads well in dark themes too; transparent blends into light notes.': '白色在深色主题下也清楚；透明能融入浅色笔记。',
+  White: '白色',
+  Transparent: '透明',
+  'Font size': '字号',
+  'Label size in px (a figure can override it with `figure size=…`).': '文字大小，单位 px（单个图形可用 `figure size=…` 另行指定）。',
+  'Linked-list fill': '链表填充色',
+  'Default fill of list / chain records (CLRS uses light gray).': 'list / chains 结点的默认填充色（CLRS 用浅灰）。',
+  'Light gray': '浅灰',
+  Gray: '灰色',
+  'Files and links': '文件与链接',
+  'File name prefix': '文件名前缀',
+  'Embed source in images': '在图片中保存源码',
+  'Store the figure source inside the PNG / SVG so it can be reopened with “Edit figure”.': '把图形源码存进 PNG / SVG，之后可用“编辑图形”重新打开。',
+  'Insert width in links': '在链接中写入宽度',
+  'Add |width to inserted PNG links so high-resolution images display at their natural size.': '给插入的 PNG 链接加上 |宽度，让高分辨率图片按原本大小显示。',
+  Panel: '面板',
+  'Syntax reference language': '语法速查的语言',
+  'Language of the built-in syntax reference. Auto follows Obsidian’s language.': '内置语法速查的语言。“自动”跟随 Obsidian 的语言。',
+  Auto: '自动',
+  'Earlier drafts': '历史草稿',
+  'The last {} figures that were replaced before they were saved, under the history button of the panel. Kept now: {}.':
+    '最近 {1} 份还没保存就被替换的图形，在面板的“历史草稿”按钮里。现有 {2} 份。',
+  'Delete all': '全部删除',
+
+  /* ---- panel ---- */
+  'Edit figure — {}': '编辑图形 — {1}',
+  'New figure (draft restored)': '新建图形（已恢复草稿）',
+  Templates: '模板',
+  'Pick a template…': '选择模板…',
+  'replace the source (undo with Mod+Z)': '替换源码（可用 Mod+Z 撤销）',
+  'append as another block': '追加为另一个块',
+  'No earlier drafts.': '没有历史草稿。',
+  'Go back to an earlier draft…': '回到之前的草稿…',
+  'New (clear)': '新建（清空）',
+  'Syntax help': '语法速查',
+  'Language of this reference': '语法速查的语言',
+  'Zoom out': '缩小',
+  'Reset zoom': '重置缩放',
+  'Zoom in': '放大',
+  Fit: '适应窗口',
+  'Pick a template (first toolbar button), or type e.g.\n\ntree\n  15\n    6\n    18\n\narray A\n  5 2 4 6 1 3\n  shade: 2':
+    '选择模板（工具栏第一个按钮），或直接输入，例如\n\ntree\n  15\n    6\n    18\n\narray A\n  5 2 4 6 1 3\n  shade: 2',
+  'Copy PNG': '复制 PNG',
+  'Copy SVG': '复制 SVG',
+  'Save file': '保存文件',
+  Update: '更新',
+  Insert: '插入',
+  'Save & copy link': '保存并复制链接',
+  Close: '关闭',
+  Undo: '撤销',
+  'Use it': '采用',
+  'Internal error: {}': '内部错误：{1}',
+  'Type a block (array, table, tree, graph, list, chains…) or pick a template.': '输入一个块（array、table、tree、graph、list、chains……），或选择模板。',
+  'Line {}': '第 {1} 行',
+  ' · click a shape to edit it': ' · 点击图形即可编辑',
+  ' · drag graph nodes to move them': ' · 拖动图的结点可移动',
+  Label: '文字',
+  'Default colour': '默认颜色',
+  'Nothing to export yet': '还没有可导出的内容',
+  'Copied {} to clipboard': '已将 {1} 复制到剪贴板',
+  'Inserted {}': '已插入 {1}',
+  'Saved {} — embed link copied': '已保存 {1}，嵌入链接已复制',
+  ' at {}× ({}×{} px, shown {} px wide)': '，{1}×（{2}×{3} px，显示宽度 {4} px）',
+  'Updated {}{}': '已更新 {1}{2}',
+  'Unsaved changes to this figure.': '这个图形有未保存的修改。',
+  'Close the panel? The figure stays as a draft.': '关闭面板？图形会留作草稿。',
+  'Keep editing': '继续编辑',
+  Discard: '放弃',
+
+  /* ---- templates ---- */
+  'Arrays & tables': '数组与表格',
+  'Array with pointers (partition)': '带指针的数组（划分）',
+  'Insertion sort step': '插入排序的一步',
+  'Counting sort (several arrays)': '计数排序（多个数组）',
+  'Stack / queue': '栈 / 队列',
+  'DP table (LCS)': '动态规划表（LCS）',
+  Matrix: '矩阵',
+  'Binary counter': '二进制计数器',
+  Trees: '树',
+  'Binary search tree': '二叉搜索树',
+  'Heap: tree + array': '堆：树 + 数组',
+  'Red-black tree': '红黑树',
+  'Rotation (subtree triangles)': '旋转（子树用三角形）',
+  'B-tree': 'B 树',
+  'Recursion tree': '递归树',
+  'Huffman tree': 'Huffman 树',
+  'Disjoint-set forest': '不相交集合森林（并查集）',
+  Graphs: '图',
+  'Undirected graph': '无向图',
+  'BFS / DFS state': 'BFS / DFS 状态',
+  'Weighted digraph (shortest paths)': '带权有向图（最短路径）',
+  'Flow network': '流网络',
+  'DAG (auto layered)': 'DAG（自动分层）',
+  'Topological order (line)': '拓扑序（排成一行）',
+  'Strongly connected components': '强连通分量',
+  'Bipartite matching': '二分图匹配',
+  'Finite automaton': '有限自动机',
+  'Points & segments (geometry)': '点与线段（几何）',
+  'Hasse diagram (lattice)': '哈斯图（格）',
+  'Linked structures': '链式结构',
+  'Doubly linked list': '双向链表',
+  'Singly linked list': '单向链表',
+  'Hash table with chaining': '散列表（链接法）',
+  'Adjacency list + matrix': '邻接表 + 邻接矩阵',
+  'Pointers between blocks (page table)': '块之间的指针（页表）',
+  'Plots & sets': '函数图与集合',
+  'Growth of functions': '函数的增长',
+  'Asymptotic bound (O)': '渐近上界（O）',
+  'Amortised cost (bars)': '摊还代价（柱状图）',
+  'Venn diagram': '维恩图',
+  'Complexity classes': '复杂度类',
+  'Time & protocols': '时间与协议',
+  'Message sequence (TCP)': '消息序列（TCP）',
+  'Space-time diagram': '时空图',
+  'Interval scheduling': '区间调度',
+  'Gantt chart': '甘特图',
+  Layout: '布局',
+  'Before → after panels': '前 → 后对比',
+
+  /* ---- problems in the source (the API keeps them in English) ---- */
+  '{}: {}': '{1}: {2T}',
+  '{} (options: {})': '{1}（可用：{2}）',
+  rows: '行',
+  columns: '列',
+  'Bad index range "{}"': '下标范围“{1}”有误',
+  'Bad index "{}"': '下标“{1}”有误',
+  'ptr: "{}" has no index (write ptr: i=3 or ptr: i 3)': 'ptr：“{1}”没有下标（写成 ptr: i=3 或 ptr: i 3）',
+  'ptr: {} needs a number': 'ptr：{1} 需要一个数字',
+  'ptr {}: bad index': 'ptr {1}：下标有误',
+  'span: expected a range like 2..5': 'span：需要 2..5 这样的范围',
+  'arc: expected "i -> j [label]"': 'arc：应写成“i -> j [文字]”',
+  'bar: {} is outside {}..{}, skipped': 'bar：{1} 超出 {2}..{3}，已忽略',
+  'Index {} is outside {}..{}, skipped': '下标 {1} 超出 {2}..{3}，已忽略',
+  'Bad cell "{}" (use (r,c), (r1..r2,c), row=2 or col=3)': '单元格“{1}”有误（可用 (r,c)、(r1..r2,c)、row=2 或 col=3）',
+  'Cell {} is outside rows {}..{}, cols {}..{}': '单元格 {1} 超出范围（行 {2}..{3}，列 {4}..{5}）',
+  '{}: expected (r,c) -> (r,c) ...': '{1}：应写成 (r,c) -> (r,c) …',
+  '{}: a cell is outside rows {}..{}, cols {}..{}': '{1}：有单元格超出范围（行 {2}..{3}，列 {4}..{5}）',
+  'span: expected columns like span: 2..3 {x}, or span: row=2 {A}': 'span：应写成 span: 2..3 {x} 或 span: row=2 {A}',
+  'span: {} run from {} to {}': 'span：{1T}的范围是 {2} 到 {3}',
+  'names: node {} is outside 1..{}': 'names：结点 {1} 超出 1..{2}',
+  'Unknown command {} (printed as is)': '未知命令 {1}（按原样显示）',
+  'figure size={} is out of range (4–80)': 'figure size={1} 超出范围（4–80）',
+  'figure background={}: unknown colour': 'figure background={1}：未知颜色',
+  'PNG encoding failed': 'PNG 编码失败',
+  'Could not rasterise the SVG': '无法将 SVG 转为位图',
+  'this SVG has no width, height or viewBox': '这个 SVG 没有 width、height 或 viewBox',
+  'Unknown edge option "{}=" (options: bend, label, color, width, loop, hl)': '未知的边选项“{1}=”（可用：bend, label, color, width, loop, hl）',
+  'loop={}: expected above | below | left | right or an angle': 'loop={1}：应为 above | below | left | right 或角度',
+  'Node "{}" declared twice (line {})': '结点“{1}”重复声明（第 {2} 行）',
+  'Unknown node option "{}=" (options: at, label, left, right, above, below, fill, stroke, r, hl)': '未知的结点选项“{1}=”（可用：at, label, left, right, above, below, fill, stroke, r, hl）',
+  'Bad position "{}" (use at=(x,y))': '位置“{1}”有误（写成 at=(x,y)）',
+  'curve: bad point "{}"': 'curve：点“{1}”有误',
+  'curve: needs at least 2 points like (0,1) (1,2)': 'curve：至少需要 2 个点，如 (0,1) (1,2)',
+  'span: expected the names of nodes, like span: a b c -> d': 'span：需要结点名，如 span: a b c -> d',
+  'hasse: {} lie on a cycle, so this is not a partial order': 'hasse：{1} 构成环，因此不是偏序',
+  'hasse: {} ≤ {} is always true and is not drawn': 'hasse：{1} ≤ {2} 恒成立，不画出',
+  'rank: unknown node {}': 'rank：未知结点 {1}',
+  '{}: unknown node "{}"': '{1}：未知结点“{2}”',
+  'graph r={} is too small for the labels (they need about r={})': 'graph r={1} 放不下文字（大约需要 r={2}）',
+  'tree r={} is too small for the labels (they need about r={})': 'tree r={1} 放不下文字（大约需要 r={2}）',
+  'group: unknown node in "{}"': 'group：“{1}”中有未知结点',
+  'link: {} not found ({} {} has no "{}")': 'link：找不到 {1}（{2} {3} 中没有“{4}”）',
+  'link: no block called "{}" (named blocks: {})': 'link：没有名为“{1}”的块（有名字的块：{2}）',
+  'link: nothing to link (write link A[1] -> B[2])': 'link：没有内容（写成 link A[1] -> B[2]）',
+  'Unknown link option "{}=" (options: bend, route, from, label, color, width)': '未知的 link 选项“{1}=”（可用：bend, route, from, label, color, width）',
+  'link route={}: expected hv | vh': 'link route={1}：应为 hv | vh',
+  'link from={}: expected center | edge': 'link from={1}：应为 center | edge',
+  'link: expected "A[i] -> B[j] [\\"label\\"] [options]"': 'link：应写成“A[i] -> B[j] [\\"文字\\"] [选项]”',
+  'Unknown option "{}=" for {}{}': '未知选项“{1}=”，用于 {2}{3T}',
+  '{} {}={}: expected {}': '{1} {2}={3}：应为 {4}',
+  '{}={}: expected a number': '{1}={2}：应为数字',
+  '{}={}: must be at least {}': '{1}={2}：至少为 {3}',
+  'Indented line outside a block': '缩进的行不属于任何块',
+  'Unknown word "{}" on the figure line (options: {}; flag: packed)': 'figure 行有未知的词“{1}”（选项：{2}；标记：packed）',
+  'Unknown block "{}" (expected {}, link, panel or figure)': '未知的块“{1}”（可用：{2}, link, panel 或 figure）',
+  'Unknown directive "{}:" in {} (directives: {}{})': '{2} 中有未知指令“{1}:”（可用：{3}{4T}）',
+  'Unknown directive "{}:" in {} (directives: {}; quote it if it is a node label)': '{2} 中有未知指令“{1}:”（可用：{3}；如果是结点文字，请加引号）',
+  'hl={}: unknown colour': 'hl={1}：未知颜色',
+  'plot: {} in "{}"': 'plot：“{2}”中{1T}',
+  'points: expected (x,y) pairs': 'points：需要 (x,y) 坐标',
+  'bars: expected numbers': 'bars：需要数字',
+  '{}: "{}" is not a number (write 3 or 3:n_0)': '{1}：“{2}”不是数字（写成 3 或 3:n_0）',
+  '{}: expected a number first': '{1}：开头需要一个数字',
+  'plot x={}: expected a range like 0..10': 'plot x={1}：需要 0..10 这样的范围',
+  'plot y={}: expected a range like 0..100': 'plot y={1}：需要 0..100 这样的范围',
+  'plot: "{}" is not visible in x={}..{}, y={}..{}': 'plot：“{1}”在 x={2}..{3}, y={4}..{5} 内看不到',
+  'unexpected "{}"': '出现了多余的“{1}”',
+  'expression ends too early': '表达式不完整',
+  'missing )': '缺少 )',
+  'missing ) after {}(': '{1}( 后缺少 )',
+  'unknown name "{}" (variable: n, x, t or k; functions: {})': '有未知的名称“{1}”（变量：n, x, t 或 k；函数：{2}）',
+  'empty expression': '表达式为空',
+  'Unknown message option "{}=" (options: delay, at, label, color)': '未知的消息选项“{1}=”（可用：delay, at, label, color）',
+  'seq: expected an actor (A "label"), a message (A -> B "text") or an event (A * "text")': 'seq：需要参与者（A "文字"）、消息（A -> B "文字"）或事件（A * "文字"）',
+  'sets: "{}" not understood (write id "label" (x,y) r= rx= ry= colour)': 'sets：无法识别“{1}”（写成 id "文字" (x,y) r= rx= ry= 颜色）',
+  'Unknown set option "{}=" (options: r, rx, ry, label, color)': '未知的集合选项“{1}=”（可用：r, rx, ry, label, color）',
+  'sets: "{}" is declared twice': 'sets：“{1}”重复声明',
+  'sets: the venn layout draws 1–3 sets; use layout=manual with (x,y) positions for more': 'sets：venn 布局只能画 1–3 个集合；更多集合请用 layout=manual 并给出 (x,y) 位置',
+  'sets: "{}" has no (x,y) position (layout=manual)': 'sets：“{1}”没有 (x,y) 位置（layout=manual）',
+  'shade: {}': 'shade：{1T}',
+  'shade: the region {} is empty in this drawing': 'shade：区域 {1} 在这张图中是空的',
+  'in: expected a region and some labels (in: A&B x y)': 'in：需要一个区域和若干文字（in: A&B x y）',
+  'in: {}': 'in：{1T}',
+  'in: the region {} is empty in this drawing': 'in：区域 {1} 在这张图中是空的',
+  'formula ends too early': '公式不完整',
+  'no set called "{}" (sets: {})': '没有名为“{1}”的集合（现有：{2}）',
+  'empty formula': '公式为空',
+  'timeline: expected "name start..end [\\"text\\"] [colour]"': 'timeline：应写成“名称 起..止 [\\"文字\\"] [颜色]”',
+  'timeline: "{}" is not a time or a range like 2..5': 'timeline：“{1}”不是时间，也不是 2..5 这样的范围',
+  'timeline: {} runs backwards; read as {}..{}': 'timeline：{1} 起止颠倒，按 {2}..{3} 处理',
+  'Unknown option "{}=" (options: label, color)': '未知选项“{1}=”（可用：label, color）',
+  'mark: expected a time first': 'mark：开头需要一个时间',
+  'timeline: to={} must be after from={}': 'timeline：to={1} 必须晚于 from={2}',
+  'timeline: some intervals fall outside {}..{} and are cut': 'timeline：有区间超出 {1}..{2}，已截断',
+  'timeline ticks={}: more than {} ticks; using a wider step': 'timeline ticks={1}：刻度超过 {2} 个，已改用更大的步长',
+  'timeline ticks={}: expected a step, bounds or none': 'timeline ticks={1}：应为步长、bounds 或 none',
+  'Unknown word "{}" on tree node (put labels with spaces in quotes; flags: {})': '树结点上有未知的词“{1}”（含空格的文字请加引号；标记：{2}）',
+  'Unknown option "{}=" on tree node (options: {})': '树结点上有未知选项“{1}=”（可用：{2}）',
+  'Indentation is shallower than the root — starting a new tree (forest)': '缩进比根结点还浅，从这里开始一棵新树（森林）',
+  '{}: no node labelled "{}"': '{1}：没有文字为“{2}”的结点',
+  'level: expected "<depth> <text>"': 'level：应写成“<层号> <文字>”',
+  'level: {} is below the deepest level ({}); skipped': 'level：{1} 超过了最深的一层（{2}），已忽略',
+};
 
 /*
  * Generated by tools/subset-fonts.js: CMU Serif (Andrey V. Panov, from Knuth's
@@ -1478,8 +1769,15 @@ class Rec {
     this.ops = [];
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
     this.hits = [];
+    this.picks = [];
     this.anchors = new Map();
   }
+
+  /**
+   * An area of the drawing that a click in the preview leads back to the source:
+   * { type, line, tok, … } (see edit.js) with a centre and half sizes, or `path` for lines.
+   */
+  pick(spec) { if (spec.line) this.picks.push(spec); }
 
   /**
    * Name a shape that `link` lines can point at. shape: { kind: 'rect' | 'ellipse',
@@ -1552,7 +1850,7 @@ class Rec {
     if (!Number.isFinite(x1)) { x1 = 0; y1 = 0; x2 = 0; y2 = 0; }
     x1 -= pad; y1 -= pad; x2 += pad; y2 += pad;
     const ops = this.ops;
-    const hits = this.hits;
+    const { hits, picks } = this;
     const anchors = this.anchors;
     anchors.set('', { kind: 'rect', cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, hw: (x2 - x1) / 2, hh: (y2 - y1) / 2, whole: true });
     const res = {
@@ -1565,7 +1863,9 @@ class Rec {
         const dy = oy - y1;
         res.shift = [dx, dy];
         for (const fn of ops) fn(svg, dx, dy);
-        if (sink) for (const h of hits) sink.push({ ...h, x: h.x + dx, y: h.y + dy, ox: dx, oy: dy });
+        if (!sink) return;
+        for (const h of hits) sink.hits.push({ ...h, x: h.x + dx, y: h.y + dy, ox: dx, oy: dy });
+        for (const p of picks) sink.picks.push({ ...p, dx, dy });
       },
     };
     return res;
@@ -1584,11 +1884,11 @@ function layoutArray(block, ctx, errors) {
   const small = size * 0.8;
   const o = block.opts;
   const cells = [];
-  const pushToken = (tok) => {
+  const pushToken = (tok, line, k) => {
     const { label, color } = splitColor(tok);
-    cells.push({ label: label === '_' ? '' : label, color });
+    cells.push({ label: label === '_' ? '' : label, color, line, tok: k });
   };
-  for (const entry of block.data) tokenize(entry.text).forEach((t) => pushToken(t.text));
+  for (const entry of block.data) tokenize(entry.text).forEach((t, k) => pushToken(t.text, entry.line, k));
   const shade = new RangeColors();
   const ptrs = [];
   const spans = [];
@@ -1599,7 +1899,7 @@ function layoutArray(block, ctx, errors) {
   const barLines = [];
   for (const d of block.directives) {
     const toks = tokenize(d.rest).map((t) => t.text);
-    if (d.name === 'values') toks.forEach(pushToken);
+    if (d.name === 'values') toks.forEach((t, k) => pushToken(t, d.line, k + 1));
     else if (d.name === 'shade' || d.name === 'color') {
       const color = isColor(toks[toks.length - 1]) ? toks.pop() : 'shade';
       for (const t of toks) {
@@ -1672,6 +1972,7 @@ function layoutArray(block, ctx, errors) {
     rec.rect(cellX(idx), cellY(idx), cw, ch, col.fill, { width: ctx.lw });
     rec.label(c.label, cellX(idx) + cw / 2, cellY(idx) + ch / 2, size, col.text);
     rec.anchor(idx, { kind: 'rect', cx: cellX(idx) + cw / 2, cy: cellY(idx) + ch / 2, hw: cw / 2, hh: ch / 2, cell: !c.label });
+    rec.pick({ type: 'cell', line: c.line, tok: c.tok, cx: cellX(idx) + cw / 2, cy: cellY(idx) + ch / 2, hw: cw / 2, hh: ch / 2 });
   });
   if (!n) rec.ext(0, 0, cw, ch);
   // name
@@ -1773,9 +2074,9 @@ function layoutArray(block, ctx, errors) {
 function layoutTable(block, ctx, errors) {
   const size = ctx.size;
   const o = block.opts;
-  const rows = block.data.map((entry) => tokenize(entry.text).map((t) => {
+  const rows = block.data.map((entry) => tokenize(entry.text).map((t, tok) => {
     const { label, color } = splitColor(t.text);
-    return { label: label === '_' ? '' : label, color };
+    return { label: label === '_' ? '' : label, color, line: entry.line, tok };
   }));
   const R = rows.length;
   const C = Math.max(0, ...rows.map((r) => r.length));
@@ -1853,6 +2154,7 @@ function layoutTable(block, ctx, errors) {
     const col = fillFor(c.color || shade.get(`${r + start},${k + start}`) || o.fill, ctx, 'table');
     rec.label(c.label, xs[k] + colW[k] / 2, r * rowH + rowH / 2, size, col.text);
     rec.anchor(`${r + start},${k + start}`, { kind: 'rect', cx: xs[k] + colW[k] / 2, cy: r * rowH + rowH / 2, hw: colW[k] / 2, hh: rowH / 2, cell: !c.label });
+    rec.pick({ type: 'cell', line: c.line, tok: c.tok, cx: xs[k] + colW[k] / 2, cy: r * rowH + rowH / 2, hw: colW[k] / 2, hh: rowH / 2 });
   }));
   rec.ext(0, 0, W, H);
   // grid styles
@@ -1970,9 +2272,9 @@ function layoutList(block, ctx, errors) {
   const doubly = truthy(o.double);
   const name = block.pos.length ? block.pos.join(' ') : '';
   const nodes = [];
-  for (const entry of block.data) tokenize(entry.text).forEach((t) => {
+  for (const entry of block.data) tokenize(entry.text).forEach((t, tok) => {
     const { label, color } = splitColor(t.text);
-    nodes.push({ label, color });
+    nodes.push({ label, color, line: entry.line, tok });
   });
   const shade = new RangeColors();
   let namesAt = 0;
@@ -2012,6 +2314,7 @@ function layoutList(block, ctx, errors) {
       : [{ label: nd.label }, { slash: last }];
     drawRecord(rec, starts[k], 0, fields, fw, h, nd.color || shade.get(k + 1) || o.fill, ctx);
     rec.anchor(k + 1, { kind: 'rect', cx: starts[k] + nodeW / 2, cy: h / 2, hw: nodeW / 2, hh: h / 2 });
+    rec.pick({ type: 'cell', line: nd.line, tok: nd.tok, cx: starts[k] + nodeW / 2, cy: h / 2, hw: nodeW / 2, hh: h / 2 });
   });
   const off = doubly ? h * 0.16 : 0;
   for (let k = 0; k + 1 < nodes.length; k++) {
@@ -2083,6 +2386,7 @@ function layoutSetList(name, nodes, fillAt, block, ctx) {
     rec.label(nd.label, x + fw / 2, h * 1.5, size, col.text);
     if (k === n - 1) rec.line(x + fw * 0.3, h * 2.75, x + fw * 0.7, h * 2.25, { width: lw, color: col.text });
     rec.anchor(k + 1, { kind: 'rect', cx: x + fw / 2, cy: h * 1.5, hw: fw / 2, hh: h * 1.5 });
+    rec.pick({ type: 'cell', line: nd.line, tok: nd.tok, cx: x + fw / 2, cy: h * 1.5, hw: fw / 2, hh: h * 1.5 });
     const from = k ? starts[k - 1] + fw / 2 : slotX + slot / 2;
     rec.connector(from, nextY, x, nextY, { end: true, width: lw });
     if (k) pointerStub(rec, from, starts[k - 1] + fw, nextY, fillAt(k - 1), ctx);
@@ -2109,8 +2413,10 @@ function layoutChains(block, ctx, errors) {
     const m = entry.text.match(/^(\S+?):(?:\s+(.*))?$/) || entry.text.match(/^(\S+?):(.*)$/);
     const key = m ? m[1] : String(k + start);
     const rest = m ? (m[2] || '') : entry.text;
-    const items = tokenize(rest).map((t) => splitColor(t.text)).filter((it) => it.label !== '/' && it.label !== '_' && it.label !== '');
-    return { key, items };
+    // `1:a b` glues the first key to the slot: such a line can only be jumped to
+    const type = m && !/^\S+?:(?:\s|$)/.test(entry.text) ? 'line' : 'cell';
+    const items = tokenize(rest).map((t, tok) => ({ ...splitColor(t.text), type, line: entry.line, tok: tok + (m ? 1 : 0) })).filter((it) => it.label !== '/' && it.label !== '_' && it.label !== '');
+    return { key, items, line: entry.line };
   });
   const shade = new Map();
   for (const d of block.directives) {
@@ -2131,6 +2437,7 @@ function layoutChains(block, ctx, errors) {
     const y = r * rowH;
     rec.rect(0, y, sw, rowH, slotFill.fill, { width: ctx.lw });
     rec.anchor(slot.key, { kind: 'rect', cx: sw / 2, cy: y + rowH / 2, hw: sw / 2, hh: rowH / 2, cell: true });
+    rec.pick({ type: 'line', line: slot.line, cx: sw / 2, cy: y + rowH / 2, hw: sw / 2, hh: rowH / 2 });
     rec.labelAt(slot.key, -size * 0.45, y + rowH / 2, size * 0.8, 'r');
     if (!slot.items.length) {
       rec.line(sw * 0.25, y + rowH * 0.75, sw * 0.75, y + rowH * 0.25, { width: ctx.lw });
@@ -2145,6 +2452,7 @@ function layoutChains(block, ctx, errors) {
       const fields = doubly ? [{ slash: k === 0 }, { label: it.label }, { slash: last }] : [{ label: it.label }, { slash: last }];
       drawRecord(rec, x, cy - rh / 2, fields, fw, rh, it.color || shade.get(it.label) || o.fill, ctx);
       rec.anchor(`${slot.key},${k + 1}`, { kind: 'rect', cx: x + (nf * fw) / 2, cy, hw: (nf * fw) / 2, hh: rh / 2 });
+      rec.pick({ type: it.type, line: it.line, tok: it.tok, cx: x + (nf * fw) / 2, cy, hw: (nf * fw) / 2, hh: rh / 2 });
       if (!last) {
         const nx = x + nf * fw + gap;
         const off = doubly ? rh * 0.16 : 0;
@@ -2168,7 +2476,10 @@ function layoutChains(block, ctx, errors) {
 function layoutText(block, ctx) {
   const o = block.opts;
   const size = num(o.size, ctx.size);
-  const lines = [block.pos.join(' '), ...block.data.map((d) => d.text)].filter((l) => l.trim());
+  const from = [{ type: 'text', line: block.line }, ...block.data.map((d) => ({ type: 'raw', line: d.line }))];
+  const all = [block.pos.join(' '), ...block.data.map((d) => d.text)];
+  const lines = all.filter((l) => l.trim());
+  const picks = from.filter((_, k) => all[k].trim());
   const mode = o.mode === 'math' || truthy(o.math) ? 'math' : 'text';
   const rec = new Rec();
   let y = 0;
@@ -2180,6 +2491,7 @@ function layoutText(block, ctx) {
     const text = truthy(o.bold) ? `\\textbf{${l}}` : l;
     const x = align === 'left' ? m.w / 2 : align === 'right' ? W - m.w / 2 : W / 2;
     rec.label(text, x, y + m.h / 2, size, strokeOf(o.color), mode);
+    rec.pick({ ...picks[k], cx: x, cy: y + m.h / 2, hw: m.w / 2, hh: m.h / 2 });
     y += Math.max(m.h, size) + size * 0.35;
   });
   return rec.done();
@@ -2204,6 +2516,8 @@ function layoutArrow(block, ctx) {
     if (label) rec.label(label, len / 2, -size * 0.45 - m.h / 2, size, '#000', 'text');
     rec.ext(0, -4, len, 4);
   }
+  const [x1, y1, x2, y2] = rec.box;
+  rec.pick({ type: 'arrow', line: block.line, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, hw: (x2 - x1) / 2, hh: (y2 - y1) / 2 });
   return rec.done(2);
 }
 
@@ -2435,6 +2749,7 @@ function layoutTree(block, ctx, errors) {
     drawTreeNode(rec, n, ctx, keyW, R, o);
     const round = n.shape === 'circle' || n.shape === 'ellipse';
     rec.anchor(n.label, { kind: round ? 'ellipse' : 'rect', cx: n.x, cy: n.y + (n.bot - n.top) / 2, hw: n.hw, hh: (n.top + n.bot) / 2 });
+    rec.pick({ type: 'node', line: n.line, tok: 0, name: n.label, round, cx: n.x, cy: n.y + (n.bot - n.top) / 2, hw: Math.max(n.hw, 6), hh: Math.max((n.top + n.bot) / 2, 6) });
     if (n.shape === 'keys') {
       const left = n.x - (n.keys.length * keyW) / 2;
       n.keys.forEach((k, i) => rec.anchor(k, { kind: 'rect', cx: left + (i + 0.5) * keyW, cy: n.y + n.bot / 2, hw: keyW / 2, hh: n.bot / 2 }));
@@ -3540,7 +3855,11 @@ function layoutGraph(block, ctx, errors) {
       tags.push({ text, m, size, spots: [at(sx, sy), ...round, ...beyond], note: true });
     }
   });
-  placeTags(tags, tracks, N, size).forEach(({ e, text, size: s, at }) => rec.label(text || e.label, at[0], at[1], s));
+  tracks.forEach(({ e, pts }) => rec.pick({ type: 'edge', line: e.line, path: pts }));
+  placeTags(tags, tracks, N, size).forEach(({ e, text, m, size: s, at }) => {
+    rec.label(text || e.label, at[0], at[1], s);
+    if (e) rec.pick({ type: 'edge', line: e.line, cx: at[0], cy: at[1], hw: m.w / 2 + 2, hh: m.h / 2 + 2 });
+  });
 
   rec.ops.splice(bandAt, 0, ...bands.ops);
   curves.forEach((c) => drawCurve(rec, c, N, unit, size, lw));
@@ -3583,6 +3902,7 @@ function layoutGraph(block, ctx, errors) {
     }
     if (nd.flags.has('start')) rec.connector(x - nd.hw - size * 2.2, y, x - nd.hw, y, { end: true, width: lw });
     rec.hits.push({ kind: 'gnode', block: block.index, id, x, y, r: Math.max(nd.hw, nd.hh, 6), unit, ux: nd.ux, uy: nd.uy, line: nd.line });
+    rec.pick({ type: 'gnode', line: nd.line || nd.refLine, declared: !!nd.line, bare: nd.shape === 'none', name: id, round: nd.shape !== 'box' && nd.shape !== 'none', cx: x, cy: y, hw: Math.max(nd.hw, 6), hh: Math.max(nd.hh, 6) });
     rec.anchor(id, { kind: nd.shape === 'box' || nd.shape === 'none' ? 'rect' : 'ellipse', cx: x, cy: y, hw: Math.max(nd.hw, 3), hh: Math.max(nd.hh, 3) });
   }
   const res = rec.done(2);
@@ -4392,6 +4712,7 @@ function layoutSeq(block, ctx, errors) {
   for (const it of items) {
     if (it.kind === 'event') {
       const [x, y] = P(it.at.index, it.t0);
+      rec.pick({ type: 'event', line: it.line, cx: x, cy: y, hw: 7, hh: 7 });
       dot(x, y);
       if (it.label) {
         if (dir === 'down') rec.labelAt(it.label, x + size * 0.45, y, size, 'l');
@@ -4408,11 +4729,13 @@ function layoutSeq(block, ctx, errors) {
       const y2 = dir === 'down' ? Math.max(y2raw, y1 + size * 1.2) : y1;
       if (dir === 'down') {
         const w = size * 1.8;
+        rec.pick({ type: 'message', line: it.line, path: [[x1, y1], [x1 + w, y1], [x1 + w, y2], [x1, y2]] });
         rec.poly([[x1, y1], [x1 + w, y1], [x1 + w, y2], [x1, y2]], { width, color: it.color, dash });
         if (it.label) rec.labelAt(it.label, x1 + w + size * 0.4, (y1 + y2) / 2, size, 'l');
       } else {
         const [x2] = P(it.to.index, Math.max(it.t1, it.t0 + 0.6));
         const h = size * 1.2;
+        rec.pick({ type: 'message', line: it.line, path: [[x1, y1], [x1, y1 - h], [x2, y1 - h], [x2, y1]] });
         rec.poly([[x1, y1], [x1, y1 - h], [x2, y1 - h], [x2, y1]], { width, color: it.color, dash });
         if (it.label) { const m = lab(it.label); rec.label(it.label, (x1 + x2) / 2, y1 - h - size * 0.3 - m.h / 2, size); }
       }
@@ -4420,6 +4743,7 @@ function layoutSeq(block, ctx, errors) {
     }
     let [x2, y2] = P(it.to.index, it.t1);
     if (it.lost) { x2 = x1 + (x2 - x1) * 0.62; y2 = y1 + (y2 - y1) * 0.62; }
+    rec.pick({ type: 'message', line: it.line, path: [[x1, y1], [x2, y2]] });
     rec.connector(x1, y1, x2, y2, { end: !it.lost, start: it.both, width, color: it.color, dash });
     if (it.lost) {
       const k = size * 0.3;
@@ -4434,7 +4758,9 @@ function layoutSeq(block, ctx, errors) {
       let ny = -(x2 - x1) / len;
       if (ny > 0 || (Math.abs(ny) < 1e-6 && nx < 0)) { nx = -nx; ny = -ny; } // the side above the arrow
       const off = Math.abs(nx) * (m.w / 2) + Math.abs(ny) * (m.h / 2) + 3;
-      rec.label(it.label, (x1 + x2) / 2 + nx * off, (y1 + y2) / 2 + ny * off, size);
+      const [lx, ly] = [(x1 + x2) / 2 + nx * off, (y1 + y2) / 2 + ny * off];
+      rec.label(it.label, lx, ly, size);
+      rec.pick({ type: 'message', line: it.line, cx: lx, cy: ly, hw: m.w / 2, hh: m.h / 2 });
     }
   }
   return rec.done();
@@ -4529,6 +4855,7 @@ function layoutTimeline(block, ctx, errors) {
       const k = size * 0.32;
       const col = fillFor(s.color || 'black', ctx, 'array');
       rec.raw((svg, dx, dy) => svg.push(`<path d="M${n2(x + dx)} ${n2(y + h / 2 - k + dy)}L${n2(x + k + dx)} ${n2(y + h / 2 + dy)}L${n2(x + dx)} ${n2(y + h / 2 + k + dy)}L${n2(x - k + dx)} ${n2(y + h / 2 + dy)}Z" fill="${col.fill}" stroke="#000" stroke-width="${n2(lw)}"/>`), x - k, y + h / 2 - k, x + k, y + h / 2 + k);
+      rec.pick({ type: 'interval', line: s.line, cx: x, cy: y + h / 2, hw: k + 3, hh: k + 3 });
       if (s.text) rec.labelAt(s.text, x + k + size * 0.25, y + h / 2, size, 'l');
       if (!rec.anchors.has(s.row.name)) rec.anchor(s.row.name, { kind: 'rect', cx: x, cy: y + h / 2, hw: k, hh: k });
       continue;
@@ -4539,6 +4866,7 @@ function layoutTimeline(block, ctx, errors) {
     const col = fillFor(s.color || o.fill || (gantt ? 'white' : 'light'), ctx, 'array');
     rec.rect(X(a), y, (b - a) * unit, h, col.fill, { width: lw });
     rec.anchor(s.row.name, { kind: 'rect', cx: (X(a) + X(b)) / 2, cy: y + h / 2, hw: ((b - a) * unit) / 2, hh: h / 2 });
+    rec.pick({ type: 'interval', line: s.line, cx: (X(a) + X(b)) / 2, cy: y + h / 2, hw: ((b - a) * unit) / 2, hh: h / 2 });
     const text = s.text ?? (gantt ? s.row.name : null);
     if (text) {
       const m = labelSize(text, size);
@@ -4799,6 +5127,7 @@ function layoutSets(block, ctx, errors) {
     for (const q of shapes) svg.push(ell(q, dx, dy, `fill="none" stroke="#000" stroke-width="${n2(lw)}"`));
   }, bx1, by1, bx2, by2);
   if (universe) rec.labelAt(uLabel, bx1 + size * 0.4, by1 + size * 0.75, size, 'l');
+  for (const q of shapes) rec.pick({ type: 'set', line: q.line, round: true, cx: q.cx, cy: q.cy, hw: q.hw, hh: q.hh });
   for (const q of shapes) rec.anchor(q.id, { kind: 'ellipse', cx: q.cx, cy: q.cy, hw: q.hw, hh: q.hh });
 
   // set labels
@@ -4896,7 +5225,8 @@ function backgroundOf(name) {
 
 /**
  * Render figure source. Returns { svg, width, height, errors, hits, empty }.
- * `hits` lists draggable graph nodes in SVG pixel coordinates.
+ * `hits` lists draggable graph nodes, `picks` everything that can be clicked (see
+ * edit.js), both in SVG pixel coordinates.
  */
 function renderFigure(source, settings = {}, { embedSource = false } = {}) {
   const conf = { ...DEFAULT_RENDER, ...settings };
@@ -4928,6 +5258,15 @@ function renderFigure(source, settings = {}, { embedSource = false } = {}) {
   };
   const svg = new SVG();
   const hits = [];
+  const picks = [];
+  /** Draw a block; its picks get its index, and the block itself is a pick under them. */
+  const drawItem = (it, x, y) => {
+    const own = [];
+    it.box.draw(svg, x, y, { hits, picks: own });
+    const { index, kind, line } = it.block;
+    picks.push({ type: 'block', line, block: index, kind, dx: x, dy: y, cx: it.box.w / 2, cy: it.box.h / 2, hw: it.box.w / 2, hh: it.box.h / 2 });
+    own.forEach((p) => picks.push({ ...p, block: index, kind }));
+  };
 
   // lay out every block
   const panels = fig.panels.map((p) => {
@@ -5051,13 +5390,13 @@ function renderFigure(source, settings = {}, { embedSource = false } = {}) {
     if (pn.dir === 'col') {
       let yy = top;
       for (const it of pn.items) {
-        it.box.draw(svg, x + (pw - it.box.w) / 2, yy, hits);
+        drawItem(it, x + (pw - it.box.w) / 2, yy);
         yy += it.box.h + pn.gap;
       }
     } else {
       let xx = x + (pw - pn.w) / 2;
       for (const it of pn.items) {
-        it.box.draw(svg, xx, top + (pn.h - it.box.h) / 2, hits);
+        drawItem(it, xx, top + (pn.h - it.box.h) / 2);
         xx += it.box.w + pn.gap;
       }
     }
@@ -5083,7 +5422,10 @@ function renderFigure(source, settings = {}, { embedSource = false } = {}) {
   const offY = pad - minY;
   const out = svg.toString({ width: W, height: H, background: bg, padding: [offX, offY], source: embedSource ? source : null });
   hits.forEach((h) => { h.x += offX; h.y += offY; h.ox += offX; h.oy += offY; });
-  return { svg: out, width: W, height: H, errors: errors.sort((a, b) => a.line - b.line), hits, empty: !fig.blocks.length };
+  const placedPicks = picks.map(({ dx, dy, cx, cy, path, ...p }) => (path
+    ? { ...p, path: path.map(([x, y]) => [x + dx + offX, y + dy + offY]) }
+    : { ...p, cx: cx + dx + offX, cy: cy + dy + offY }));
+  return { svg: out, width: W, height: H, errors: errors.sort((a, b) => a.line - b.line), hits, picks: placedPicks, empty: !fig.blocks.length };
 }
 
 /*
@@ -5106,16 +5448,13 @@ function setGraphPositions(source, blockIndex, positions) {
   if (!block || block.kind !== 'graph') return source;
   const lines = String(source).replace(/\r\n?/g, '\n').split('\n');
   const g = parseGraph(block, []);
-  const indentOf = (lineNo) => (lines[lineNo - 1].match(/^[ \t]*/) || [''])[0];
-  const bodyIndent = block.body.length ? indentOf(block.body[0].line) : '  ';
+  const bodyIndent = bodyIndentOf(lines, block);
   const coord = ([x, y]) => `(${fmtCoord(x)},${fmtCoord(y)})`;
-  // a name the parser would not read back as one plain word is quoted
-  const nameOf = (id) => (/^[\p{L}\p{N}_.'^]+$/u.test(id) ? id : `"${id}"`);
   const missing = [];
   for (const [id, pos] of positions) {
     const node = g.nodes.get(id);
     if (!node) continue;
-    if (!node.line) { missing.push(`${bodyIndent}${nameOf(id)} ${coord(pos)}`); continue; }
+    if (!node.line) { missing.push(`${bodyIndent}${nameWord(id)} ${coord(pos)}`); continue; }
     const text = lines[node.line - 1];
     // tokens, so that "(1,2)" in a quoted label or a comment is left alone
     const toks = tokenize(stripComment(text));
@@ -5130,6 +5469,289 @@ function setGraphPositions(source, blockIndex, positions) {
   }
   if (missing.length) lines.splice(block.line, 0, ...missing);
   return lines.join('\n');
+}
+
+/* ---------------- clicking a shape: its label and colour ---------------- */
+
+/*
+ * Every drawn shape remembers where it was written as a "pick" (Rec.pick):
+ *   cell      token `tok` of a line: `label@colour` (array, table, list, chains)
+ *   node      tree node: first token, then words and options
+ *   gnode     graph node: its own line, or only mentioned in edges (declared: false)
+ *   edge, message, event, interval, set, arrow, text   a line with free words as the label
+ *   raw       a body line of a text block, as it is
+ *   line, block   only a place to jump to
+ */
+
+const EDGE_WORDS = ['thick', 'bold', 'dashed', 'dotted', 'swap', 'inline', 'bend', 'straight', 'noarrow', 'arrow', 'above', 'below', 'hl', 'wavy'];
+/** How a line's label and colour are written: words that are not a label, and the options naming a colour. */
+const WORD_LINES = {
+  edge: { flags: EDGE_WORDS, colorOpts: ['color'], colorWords: true },
+  gnode: { flags: [...NODE_SHAPES, 'start', 'thick', 'hl', 'highlight'], colorOpts: ['fill'], colorWords: true, points: true },
+  message: { flags: ['same', 'lost', 'dashed', 'dotted', 'thick'], colorOpts: ['color'], colorWords: true },
+  event: { flags: ['same'], colorOpts: null },
+  interval: { flags: [], colorOpts: ['color'], colorWords: true },
+  set: { flags: [], colorOpts: ['color'], colorWords: true, points: true, quote: true },
+  arrow: { flags: HEADER_FLAGS.arrow, colorOpts: null },
+  text: { flags: HEADER_FLAGS.text, colorOpts: ['color'], colorWords: false },
+};
+
+const linesOf = (source) => String(source).replace(/\r\n?/g, '\n').split('\n');
+
+/** The tokens of a source line; in graphs and sequences `a->b` counts as three. */
+function lineTokens(line, type) {
+  const toks = tokenize(stripComment(line));
+  const ops = type === 'edge' || type === 'gnode' ? /(<->|->|<-|--)/ : type === 'message' ? /(<-->|<->|-->|<--|->|<-)/ : null;
+  if (!ops) return toks;
+  return toks.flatMap((t) => {
+    // only tokens written exactly as they read can be cut
+    if (t.quoted || t.end - t.start !== t.text.length || KEYVAL.test(t.text) || !ops.test(t.text)) return [t];
+    let at = t.start;
+    return t.text.split(ops).filter(Boolean).map((text) => { const from = at; at += text.length; return { text, quoted: false, start: from, end: at }; });
+  });
+}
+
+/** Index of the first token after the names of the line (`a -> b`, `T1 2..5`, `text`). */
+function wordsFrom(toks, type) {
+  if (type === 'edge' || type === 'message') {
+    let i = 1;
+    while (i + 1 < toks.length && !toks[i].quoted && /^[<>-]+$/.test(toks[i].text)) i += 2;
+    return i;
+  }
+  return type === 'interval' || type === 'event' ? 2 : 1;
+}
+
+/** `label@colour` as written: where the label is, and the colour behind it. */
+function cellParts(line, tok) {
+  const raw = line.slice(tok.start, tok.end);
+  const { label, color } = splitColor(tok.text);
+  const end = color && raw.endsWith(`@${color}`) ? tok.end - color.length - 1 : tok.end;
+  return { text: label, color: end < tok.end ? color : null, start: tok.start, end, tail: tok.end };
+}
+
+/** Label and colour tokens among the words of a line. */
+function wordParts(toks, type) {
+  const spec = WORD_LINES[type === 'node' ? 'gnode' : type];
+  const from = wordsFrom(toks, type);
+  const rest = toks.slice(from);
+  const opt = (names) => rest.filter((t) => !t.quoted && KEYVAL.test(t.text) && names.includes(t.text.match(KEYVAL)[1].toLowerCase())).pop() || null;
+  const plain = rest.filter((t) => !t.quoted && !KEYVAL.test(t.text));
+  const isWord = (t) => spec.colorWords && isColor(t.text);
+  const free = rest.filter((t) => t.quoted || (!KEYVAL.test(t.text) && !isWord(t) && !spec.flags.includes(t.text) && !(spec.points && parsePoint(t.text))));
+  return {
+    spec,
+    after: toks[Math.min(from, toks.length) - 1],
+    labelOpt: opt(['label']),
+    free,
+    colorOpt: spec.colorOpts ? opt(spec.colorOpts) : null,
+    colorWord: plain.find(isWord) || null,
+  };
+}
+
+const optValue = (tok) => tok.text.match(KEYVAL)[2];
+
+/**
+ * What can be changed about a clicked shape: { text, color, from, to } — its label as
+ * written, its own colour (null: the default), and the part of the source to select
+ * (offsets). `text` is undefined when it has no label here, `color` when it takes none.
+ */
+function readPick(source, pick) {
+  const lines = linesOf(source);
+  const line = lines[pick.line - 1];
+  if (line == null) return null;
+  const base = lines.slice(0, pick.line - 1).reduce((n, l) => n + l.length + 1, 0);
+  const whole = { from: base + line.match(/^\s*/)[0].length, to: base + stripComment(line).trimEnd().length };
+  const inside = (start, end) => {
+    const q = line[start] === '"' && line[end - 1] === '"' && end - start > 1 ? 1 : 0;
+    return { from: base + start + q, to: base + end - q };
+  };
+  if (pick.type === 'line' || pick.type === 'block') return whole;
+  if (pick.type === 'raw') return { ...whole, text: stripComment(line).trim() };
+  const toks = lineTokens(line, pick.type);
+  if (pick.type === 'cell') {
+    const tok = toks[pick.tok];
+    if (!tok) return whole;
+    const c = cellParts(line, tok);
+    const text = c.text === '_' && (pick.kind === 'array' || pick.kind === 'table') ? '' : c.text;
+    return { ...inside(c.start, c.end), text, color: c.color };
+  }
+  if (!toks.length) return whole;
+  const w = wordParts(toks, pick.type);
+  const ownColor = w.colorOpt ? optValue(w.colorOpt) : w.colorWord ? w.colorWord.text : null;
+  if (pick.type === 'node') {
+    const c = cellParts(line, toks[0]);
+    const keys = !toks[0].quoted && /^\[.*\]$/s.test(c.text);
+    return { ...inside(c.start, c.end), text: keys ? c.text.slice(1, -1).trim() : c.text, color: ownColor || c.color };
+  }
+  if (pick.type === 'gnode' && !pick.declared) {
+    const tok = toks.find((t) => t.text === pick.name || splitColor(t.text).label === pick.name);
+    const c = tok && cellParts(line, tok);
+    return { ...(c ? inside(c.start, c.end) : whole), text: pick.name, color: pick.bare ? undefined : c ? c.color : null };
+  }
+  const shown = w.labelOpt || w.free[0];
+  let text = w.labelOpt ? optValue(w.labelOpt) : w.free.map((t) => t.text).join(' ');
+  let range = shown ? { from: base + shown.start, to: base + shown.end } : whole;
+  if (!w.labelOpt && w.free.length === 1) range = inside(shown.start, shown.end);
+  let color = w.spec.colorOpts ? ownColor : undefined;
+  if (pick.type === 'gnode' || pick.type === 'set') {
+    const c = cellParts(line, toks[0]);
+    if (!shown) { text = c.text; range = inside(c.start, c.end); }
+    // a node drawn as plain text has nothing to fill
+    if (pick.type === 'gnode') color = pick.bare ? undefined : color || c.color;
+  }
+  return { ...range, text, color };
+}
+
+/** `text` as one token: as it is when the parser reads it back unchanged, else in quotes. */
+function wordFor(text, { quote = false, taken = () => false } = {}) {
+  const t = text.replace(/\s+/g, ' ').trim();
+  const probe = tokenize(`${t} x`);
+  const plain = !quote && probe.length === 2 && !probe[0].quoted && probe[0].text === t
+    && !KEYVAL.test(t) && !/^(\/\/|%)/.test(t) && !/^[a-z]+:$/.test(t) && !taken(t);
+  if (plain) return t;
+  // a quoted word cannot hold quotes: "x" inside a label means upright text
+  return `"${t.replace(/"([^"]*)"/g, '\\text{$1}').replace(/"/g, '')}"`;
+}
+
+/** Take a name out of `shade:` / `color:` lines: there it would win over the node's own colour. */
+function unshade(lines, block, name) {
+  const gone = [];
+  for (const d of block.directives) {
+    if (d.name !== 'shade' && d.name !== 'color') continue;
+    const line = lines[d.line - 1];
+    const toks = tokenize(stripComment(line)).slice(1);
+    const last = toks[toks.length - 1];
+    const names = toks.length > 1 && isColor(last.text) ? toks.slice(0, -1) : toks;
+    const mine = names.filter((t) => t.text === name);
+    if (!mine.length) continue;
+    if (mine.length === names.length) { gone.push(d.line); continue; }
+    lines[d.line - 1] = mine.reverse().reduce((s, t) => s.slice(0, t.start).trimEnd() + s.slice(t.end), line);
+  }
+  return gone;
+}
+
+/**
+ * Write a new label (`change.text`) or colour (`change.color`, null = back to the default)
+ * for a clicked shape, one of the two at a time. Returns the new source; unchanged when that is not possible.
+ */
+function editPick(source, pick, change) {
+  const now = readPick(source, pick);
+  if (!now) return source;
+  const lines = linesOf(source);
+  const at = pick.line - 1;
+  const put = (start, end, s) => { lines[at] = lines[at].slice(0, start) + s + lines[at].slice(end); };
+  /** Drop a token with the space before it. */
+  const drop = (tok) => { const s = lines[at].slice(0, tok.start); put(s.trimEnd().length || tok.start, tok.end, ''); };
+  const toks = lineTokens(lines[at], pick.type);
+  const end = () => stripComment(lines[at]).trimEnd().length;
+  const block = parseFigure(source).blocks[pick.block];
+  if (!block) return source;
+  const gone = [];
+
+  if (change.text !== undefined) {
+    const text = change.text.replace(/\s+/g, ' ').trim();
+    if (now.text === undefined || text === now.text) return source;
+    if (pick.type === 'raw') {
+      if (!text) return source;
+      put(lines[at].match(/^\s*/)[0].length, end(), text);
+    } else if (pick.type === 'cell' || pick.type === 'node') {
+      const c = cellParts(lines[at], toks[pick.tok]);
+      const blank = pick.kind === 'array' || pick.kind === 'table' ? '_' : '""';
+      if (!text && pick.kind === 'chains') return source; // an empty key would vanish
+      const keys = pick.type === 'node' && !toks[0].quoted && /^\[.*\]$/s.test(c.text);
+      put(c.start, c.end, keys ? `[${text}]` : text ? wordFor(text) : blank);
+    } else if (pick.type === 'gnode' && !pick.declared) {
+      // after the edges: declared before them, the node would move in an automatic layout
+      const last = block.data[block.data.length - 1].line;
+      lines.splice(last, 0, `${bodyIndentOf(lines, block)}${nameWord(pick.name)} ${text ? wordFor(text, { taken: takenIn('gnode') }) : '""'}`);
+    } else {
+      const w = wordParts(toks, pick.type);
+      const { quote } = w.spec;
+      // a set or a node without a label would show its name again
+      const keep = pick.type === 'set' || pick.type === 'gnode';
+      if (!text && pick.type === 'text') return source; // nothing left to see
+      const word = text || keep ? wordFor(text, { quote, taken: takenIn(pick.type) }) : '';
+      if (w.labelOpt) {
+        if (word) put(w.labelOpt.start, w.labelOpt.end, `label=${word}`); else drop(w.labelOpt);
+      } else if (w.free.length) {
+        w.free.slice(1).reverse().forEach(drop);
+        if (word) put(w.free[0].start, w.free[0].end, word); else drop(w.free[0]);
+      } else if (word) put(w.after.end, w.after.end, ` ${word}`);
+    }
+  }
+
+  if (change.color !== undefined) {
+    const { color } = change;
+    if (now.color === undefined) return source;
+    if (pick.type === 'node' || pick.type === 'gnode') gone.push(...unshade(lines, block, pick.name));
+    if (pick.type === 'cell') {
+      const c = cellParts(lines[at], toks[pick.tok]);
+      put(c.end, c.tail, color ? `@${color}` : '');
+    } else if (pick.type === 'gnode' && !pick.declared) {
+      const mine = toks.filter((t) => t.text === pick.name || splitColor(t.text).label === pick.name);
+      const tok = mine.find((t) => splitColor(t.text).color) || mine[0];
+      if (!tok) return source;
+      const c = cellParts(lines[at], tok);
+      put(c.end, c.tail, color ? `@${color}` : '');
+    } else {
+      const w = wordParts(toks, pick.type);
+      const own = pick.type === 'node' || pick.type === 'gnode' ? cellParts(lines[at], toks[0]) : null;
+      if (w.colorOpt) {
+        const key = w.colorOpt.text.match(KEYVAL)[1];
+        if (color) put(w.colorOpt.start, w.colorOpt.end, `${key}=${color}`); else drop(w.colorOpt);
+      } else if (w.colorWord) {
+        if (color) put(w.colorWord.start, w.colorWord.end, color); else drop(w.colorWord);
+      } else if (own && (own.color || pick.type === 'node')) put(own.end, own.tail, color ? `@${color}` : '');
+      else if (color) {
+        const elsewhere = pick.type === 'gnode' && [...parseGraph(block, []).nodes.get(pick.name).flags].some((f) => isColor(f));
+        put(end(), end(), w.spec.colorWords && !elsewhere ? ` ${color}` : ` ${w.spec.colorOpts[0]}=${color}`);
+      }
+    }
+    gone.sort((a, b) => b - a).forEach((n) => lines.splice(n - 1, 1));
+  }
+  return lines.join('\n');
+}
+
+const takenIn = (type) => {
+  const spec = WORD_LINES[type];
+  return (t) => spec.flags.includes(t) || (spec.colorWords && isColor(t)) || !!parsePoint(t) || /<->|->|<-|--/.test(t) || !!splitColor(t).color;
+};
+/** A graph node's name as one word. */
+const nameWord = (id) => (/^[\p{L}\p{N}_.'^]+$/u.test(id) ? id : `"${id}"`);
+const bodyIndentOf = (lines, block) => (block.body.length ? lines[block.body[0].line - 1].match(/^[ \t]*/)[0] : '  ');
+
+/** The pick under a point of the figure: the smallest area there, a line when nothing else is, the block last. */
+function pickAt(picks, x, y) {
+  let best = null;
+  const offer = (p, score) => { if (!best || score < best.score) best = { p, score }; };
+  for (const p of picks) {
+    if (p.path) {
+      for (let k = 0; k + 1 < p.path.length; k++) {
+        const [[x1, y1], [x2, y2]] = [p.path[k], p.path[k + 1]];
+        const len = (x2 - x1) ** 2 + (y2 - y1) ** 2 || 1;
+        const t = Math.max(0, Math.min(1, ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / len));
+        const d = Math.hypot(x - x1 - t * (x2 - x1), y - y1 - t * (y2 - y1));
+        if (d <= 6) offer(p, 1e8 + d);
+      }
+      continue;
+    }
+    const [u, v] = [(x - p.cx) / (p.hw || 1), (y - p.cy) / (p.hh || 1)];
+    if (p.round ? u * u + v * v > 1 : Math.abs(u) > 1 || Math.abs(v) > 1) continue;
+    offer(p, p.type === 'block' ? 1e10 : p.hw * p.hh);
+  }
+  return best && best.p;
+}
+
+/* ---------------- drafts ---------------- */
+
+/** How many earlier drafts are kept. */
+const DRAFT_LIMIT = 10;
+
+/** `drafts` (newest first) with `text` put in front: no blanks, nothing twice, at most `limit`. */
+function withDraft(drafts, text, time, limit = DRAFT_LIMIT) {
+  const clean = String(text || '').trimEnd();
+  if (!clean.trim()) return drafts;
+  return [{ text: clean, time }, ...drafts.filter((d) => d.text !== clean)].slice(0, limit);
 }
 
 /* ---------------- embeds in notes ---------------- */
@@ -6089,17 +6711,20 @@ const HELP = [
       {
         ref: [
           ['Templates', { en: 'fuzzy search; Enter replaces the source (Mod+Z undoes), Shift+Enter appends', zh: '模糊搜索；回车替换源码（Mod+Z 撤销），Shift+回车追加' }],
-          ['Mod+Enter', { en: 'main button: Insert / Update / Save & copy link', zh: '主按钮：Insert / Update / Save & copy link' }],
+          ['Earlier drafts', { en: 'the last 10 figures that were replaced before they were saved', zh: '历史草稿：最近 10 份还没保存就被替换的图' }],
+          ['Mod+Enter', { en: 'main button: Insert / Update / Save & copy link', zh: '主按钮：插入 / 更新 / 保存并复制链接' }],
+          ['Ctrl+Space', { en: 'suggestions for the word at the cursor (they also open while you type): ↑ ↓ choose, Tab accepts', zh: '光标处的候选（输入时也会自动出现）：↑ ↓ 选择，Tab 采用' }],
+          ['click a shape', { en: 'selects its source and offers its label and colour', zh: '点击图形：选中对应源码，并可直接改文字和颜色' }],
           ['Tab  Shift+Tab', { en: 'indent / outdent the selected lines', zh: '缩进 / 取消缩进选中行' }],
           ['Mod+/', { en: 'comment / uncomment the selected lines', zh: '注释 / 取消注释选中行' }],
           ['Mod+wheel', { en: 'zoom the preview', zh: '缩放预览' }],
           ['PNG 2×', { en: 'pixel density: sharper, not bigger — the link keeps the 1× width', zh: '像素密度：更清晰但不变大——链接里写的是 1× 宽度' }],
           ['Copy PNG / SVG', { en: 'to the clipboard', zh: '复制到剪贴板' }],
           ['Save file', { en: 'save to the attachment folder and copy the embed link', zh: '存到附件目录并复制嵌入链接' }],
-          ['Copy as PNG', { en: 'right-click an SVG figure in a note: copy it as PNG, or “Save PNG copy” next to it', zh: '在笔记里右键 SVG 图：复制为 PNG，或「Save PNG copy」在旁边另存一份 PNG' }],
+          ['Copy as PNG', { en: 'right-click an SVG figure in a note: copy it as PNG, or “Save PNG copy” next to it', zh: '在笔记里右键 SVG 图：复制为 PNG，或「另存为 PNG」在旁边存一份' }],
         ],
       },
-      { p: { en: 'The source is stored inside every PNG/SVG it makes. To change a figure later, hover it in the note and click the pencil (or right-click its link → Edit figure, or run “Edit figure at cursor”). Update overwrites the file and keeps the links.', zh: '源码保存在生成的 PNG/SVG 里。以后要修改：鼠标移到笔记里的图上点铅笔图标（或右键图片链接 → Edit figure，或运行「Edit figure at cursor」）。Update 会原地覆盖文件，链接不变。' } },
+      { p: { en: 'The source is stored inside every PNG/SVG it makes. To change a figure later, hover it in the note and click the pencil (or right-click its link → Edit figure, or run “Edit figure at cursor”). Update overwrites the file and keeps the links.', zh: '源码保存在生成的 PNG/SVG 里。以后要修改：鼠标移到笔记里的图上点铅笔图标（或右键图片链接 →「编辑图形」，或运行「编辑光标处的图形」）。「更新」会原地覆盖文件，链接不变。' } },
       { p: { en: 'Closing the panel with unsaved work asks first; a new figure that was not inserted is kept as a draft for next time.', zh: '有未保存内容时关闭面板会先确认；没有插入的新图会作为草稿保留，下次新建时恢复。' } },
     ],
   },
@@ -6354,6 +6979,570 @@ async function copyText(text) {
 }
 
 /*
+ * Figure Suite — completion for the source editor: what can be typed at the caret.
+ *
+ * No DOM here (the popup lives in panel.js), so tests can ask completionsAt()
+ * directly. The words come from the parser's own tables; only notes and the
+ * words of body lines are written down here.
+ */
+
+/** Notes as [en, zh]. Looked up as "kind.word", then ".word". */
+const COMPLETE_NOTES = {
+  // blocks
+  'block.array': ['cells in a row, with pointers and braces', '一排格子，可带指针和花括号'],
+  'block.table': ['grid of cells: DP tables, matrices', '表格：DP 表、矩阵'],
+  'block.tree': ['rooted tree, children by indentation', '有根树，用缩进表示孩子'],
+  'block.graph': ['nodes and edges', '结点和边'],
+  'block.list': ['linked list', '链表'],
+  'block.chains': ['hash table with chaining', '拉链法散列表'],
+  'block.plot': ['curves of functions, bars, points', '函数曲线、柱形、散点'],
+  'block.seq': ['messages between actors', '时序图：参与者之间的消息'],
+  'block.timeline': ['intervals and events in time', '时间轴：区间和事件'],
+  'block.sets': ['Venn diagram and nested sets', '集合图：韦恩图、嵌套集合'],
+  'block.text': ['a line of text', '一行文字'],
+  'block.arrow': ['arrow between panels', '面板之间的箭头'],
+  'block.space': ['empty space: width height', '空白：宽 高'],
+  'block.link': ['arrow from one block to another', '跨块的箭头'],
+  'block.panel': ['new panel with a caption', '新面板，可带标题'],
+  'block.figure': ['options for the whole figure', '整张图的选项'],
+
+  // options shared by several blocks
+  '.size': ['font size', '字号'],
+  '.id': ['name for link lines', '给 link 用的名字'],
+  '.fill': ['fill colour', '填充色'],
+  '.stroke': ['outline colour', '描边颜色'],
+  '.start': ['first index', '起始下标'],
+  '.w': ['cell width in px', '格子宽度（px）'],
+  '.h': ['cell height in px', '格子高度（px）'],
+  '.r': ['node radius in px', '结点半径（px）'],
+  '.gap': ['spacing in px', '间距（px）'],
+  '.unit': ['px per unit', '每单位像素'],
+  '.shape': ['default node shape', '默认结点形状'],
+  '.dir': ['direction', '方向'],
+  '.layout': ['how things are placed', '布局方式'],
+  '.label': ['label', '标签'],
+  '.color': ['colour', '颜色'],
+  '.width': ['line width', '线宽'],
+  '.bend': ['curve; + bends to the left', '弯曲程度，正数向左'],
+  '.hl': ['highlight band', '高亮色带'],
+  '.left': ['on the left', '左侧'],
+  '.right': ['on the right', '右侧'],
+  '.above': ['above', '上方'],
+  '.below': ['below', '下方'],
+  '.up': ['upwards', '向上'],
+  '.down': ['downwards', '向下'],
+  '.top': ['top', '顶部'],
+  '.center': ['centre', '居中'],
+  '.bottom': ['bottom', '底部'],
+  '.none': ['nothing', '不画'],
+  '.circle': ['circle', '圆'],
+  '.box': ['box', '方框'],
+  '.ellipse': ['ellipse', '椭圆'],
+  '.point': ['small dot', '小圆点'],
+  '.tri': ['triangle', '三角形'],
+  '.triangle': ['triangle', '三角形'],
+  '.thick': ['thick line', '粗线'],
+  '.dashed': ['dashed line', '虚线'],
+  '.dotted': ['dotted line', '点线'],
+  '.solid': ['solid line', '实线'],
+  '.swap': ['label on the other side', '标签换到另一侧'],
+  '.square': ['bracket instead of a brace', '用方括号代替花括号'],
+  '.double': ['double', '双向'],
+  '.single': ['singly linked', '单向'],
+  '.singly': ['singly linked', '单向'],
+  '.doubly': ['doubly linked', '双向'],
+  '.shade': ['colour several at once', '一次给多个上色'],
+  '.span': ['brace with a label', '带标签的花括号'],
+
+  // array
+  'array.index': ['where the indices go', '下标的位置'],
+  'array.vertical': ['cells top to bottom', '竖排'],
+  'array:ptr': ['pointer arrows: i=2 j=5', '指针箭头：i=2 j=5'],
+  'array:shade': ['colour cells: 2..4 7 blue', '给格子上色：2..4 7 blue'],
+  'array:color': ['same as shade:', '同 shade:'],
+  'array:span': ['brace under cells: 1..3 {label}', '一段格子下的花括号：1..3 {标签}'],
+  'array:bar': ['thick bar after a cell: 3', '某格后的粗竖线：3'],
+  'array:arc': ['curved arrow: 2 -> 1', '弧形箭头：2 -> 1'],
+  'array:index': ['your own index labels', '自定义下标'],
+  'array:values': ['more cells', '更多格子'],
+
+  // table
+  'table.index': ['number rows and columns', '给行列编号'],
+  'table.brackets': ['matrix with square brackets', '矩阵样式，方括号'],
+  'table.matrix': ['same as brackets', '同 brackets'],
+  'table.grid': ['which lines to draw', '画哪些网格线'],
+  'table.uniform': ['false: each column its own width', 'false：各列按内容定宽'],
+  'table.all': ['all lines', '全部网格线'],
+  'table.outer': ['frame only', '只画外框'],
+  'table.rows': ['lines between rows', '只画行线'],
+  'table.cols': ['lines between columns', '只画列线'],
+  'table:shade': ['colour cells: (1,2) row=2 col=3', '给格子上色：(1,2) row=2 col=3'],
+  'table:color': ['same as shade:', '同 shade:'],
+  'table:cols': ['column headers', '列表头'],
+  'table:rows': ['row headers', '行表头'],
+  'table:arrow': ['arrows between cells: (2,2) -> (1,1)', '格子间的箭头：(2,2) -> (1,1)'],
+  'table:path': ['like arrow:, without heads', '同 arrow:，不带箭头'],
+  'table:span': ['brace: 2..3 {x} or row=2 {A}', '花括号：2..3 {x} 或 row=2 {A}'],
+
+  // tree
+  'tree.levelgap': ['space between levels', '层间距'],
+  'tree.sibgap': ['space between siblings', '兄弟间距'],
+  'tree.arrows': ['edges with arrow heads', '边带箭头'],
+  'tree.trifill': ['fill of subtree triangles', '子树三角的填充色'],
+  'tree:level': ['note beside a level: 0 cn^2', '某一层右侧的标注：0 cn^2'],
+  'tree:shade': ['colour nodes by label: 3 9 gray', '按标签给结点上色：3 9 gray'],
+  'tree:color': ['same as shade:', '同 shade:'],
+  'tree.edge': ['label on the edge from the parent', '父边上的标签'],
+  'tree.ecolor': ['colour of the edge from the parent', '父边的颜色'],
+  'tree.noedge': ['no edge from the parent', '不画父边'],
+  'tree.thick': ['thick edge from the parent', '父边加粗'],
+  'tree.dashed': ['dashed edge from the parent', '父边用虚线'],
+  'tree.loop': ['self loop (set roots)', '自环（集合的根）'],
+  'tree.double': ['double circle', '双圈'],
+  'tree.hl': ['highlight the edge from the parent', '高亮父边'],
+  'tree.h': ['height of a triangle', '三角形的高'],
+  'tree.w': ['width of a triangle', '三角形的宽'],
+
+  // graph
+  'graph.directed': ['edges are directed', '有向图'],
+  'graph.undirected': ['edges are undirected', '无向图'],
+  'graph.digraph': ['same as directed', '同 directed'],
+  'graph.hasse': ['Hasse diagram: a < b', 'Hasse 图：a < b'],
+  'graph.spread': ['stretch the automatic layout', '拉伸自动布局'],
+  'graph.cols': ['columns of layout=grid', 'layout=grid 的列数'],
+  'graph.auto': ['pick a layout for the graph', '自动选择布局'],
+  'graph.manual': ['your own (x,y) positions', '自己给坐标'],
+  'graph.layered': ['layers, for directed graphs', '分层，适合有向图'],
+  'graph.dag': ['same as layered', '同 layered'],
+  'graph.tree': ['same as layered', '同 layered'],
+  'graph.force': ['springs, for undirected graphs', '力导向，适合无向图'],
+  'graph.spring': ['same as force', '同 force'],
+  'graph.line': ['all in one row', '排成一行'],
+  'graph.row': ['same as line', '同 line'],
+  'graph.grid': ['in a grid', '排成网格'],
+  'graph.double': ['double circle (accepting state)', '双圈（接受状态）'],
+  'graph.start': ['initial arrow (automata)', '初始箭头（自动机）'],
+  'graph.at': ['position (x,y), y up', '坐标 (x,y)，y 向上'],
+  'graph.loop': ['side of a self loop', '自环的方向'],
+  'graph.inline': ['label on the line', '标签压在线上'],
+  'graph.straight': ['never bend this edge', '不自动弯开'],
+  'graph.wavy': ['a path of any length', '任意长度的路径'],
+  'graph.noarrow': ['without an arrow head', '不画箭头'],
+  'graph:group': ['shaded region around nodes', '围住一组结点的色块'],
+  'graph:rank': ['same layer', '放在同一层'],
+  'graph:shade': ['colour nodes: a b gray', '给结点上色：a b gray'],
+  'graph:color': ['same as shade:', '同 shade:'],
+  'graph:curve': ['smooth line through points', '穿过若干点的曲线'],
+  'graph:span': ['brace along nodes: a b c -> d', '沿一排结点的花括号：a b c -> d'],
+
+  // list, chains
+  'list.set': ['a set with head and tail', '带 head、tail 的集合'],
+  'list.fields': ['names used by names:', 'names: 用的字段名'],
+  'list:names': ['label the fields of a node: 2', '标出某个结点的字段名：2'],
+  'list:shade': ['colour nodes by position', '按位置给结点上色'],
+  'list:color': ['same as shade:', '同 shade:'],
+  'chains.start': ['first slot number', '起始槽号'],
+  'chains.slot': ['slot width in px', '槽宽（px）'],
+  'chains.slotfill': ['fill of the slots', '槽的填充色'],
+  'chains:shade': ['colour nodes by key', '按关键字给结点上色'],
+  'chains:color': ['same as shade:', '同 shade:'],
+
+  // plot
+  'plot.x': ['range of x: 1..8', 'x 的范围：1..8'],
+  'plot.y': ['range of y: 0..64', 'y 的范围：0..64'],
+  'plot.w': ['plot width in px', '绘图区宽度（px）'],
+  'plot.h': ['plot height in px', '绘图区高度（px）'],
+  'plot.xlabel': ['name of the x axis', 'x 轴名'],
+  'plot.ylabel': ['name of the y axis', 'y 轴名'],
+  'plot.ticks': ['tick marks', '坐标刻度'],
+  'plot.on': ['draw ticks', '画刻度'],
+  'plot.off': ['no ticks', '不画刻度'],
+  'plot.grid': ['light grid', '浅色网格'],
+  'plot.nolabel': ['no label on the curve', '曲线不加标签'],
+  'plot:points': ['points: (1,2) (3,5)', '散点：(1,2) (3,5)'],
+  'plot:bars': ['bar chart: 1 2 1 4', '柱形图：1 2 1 4'],
+  'plot:xticks': ['own ticks: 1 4:n_0', '自定义刻度：1 4:n_0'],
+  'plot:yticks': ['own ticks: 1 4:n_0', '自定义刻度：1 4:n_0'],
+  'plot:hline': ['horizontal reference line', '水平参考线'],
+  'plot:vline': ['vertical reference line', '竖直参考线'],
+
+  // seq
+  'seq.step': ['px per step', '每步像素'],
+  'seq.gap': ['px between actors', '参与者间距'],
+  'seq.delay': ['steps until a message arrives', '几步后到达'],
+  'seq.dots': ['dots at send and receive', '收发处画点'],
+  'seq.time': ['arrow heads on the lifelines', '生命线画箭头'],
+  'seq.boxes': ['boxes around the names', '名字画方框'],
+  'seq.noboxes': ['names without boxes', '名字不画方框'],
+  'seq.at': ['send at this step', '在第几步发送'],
+  'seq.same': ['same step as the line above', '与上一行同一步'],
+  'seq.lost': ['lost on the way (×)', '途中丢失（×）'],
+
+  // timeline
+  'timeline.from': ['start of the axis', '起点'],
+  'timeline.to': ['end of the axis', '终点'],
+  'timeline.h': ['bar height in px', '条高（px）'],
+  'timeline.ticks': ['step, bounds or none', '步长、bounds 或 none'],
+  'timeline.gantt': ['one row, names inside', '单行，名字在条内'],
+  'timeline.labels': ['row names', '行名'],
+  'timeline:mark': ['vertical line at a time: 5 t', '某时刻的竖线：5 t'],
+
+  // sets
+  'sets.venn': ['1–3 overlapping sets', '1–3 个相交的集合'],
+  'sets.nested': ['one inside the next', '逐层嵌套'],
+  'sets.manual': ['your own positions', '自定位置'],
+  'sets.universe': ['box around everything', '外框（全集）'],
+  'sets.rx': ['horizontal radius', '水平半径'],
+  'sets.ry': ['vertical radius', '竖直半径'],
+  'sets.r': ['radius in units', '半径，以单位计'],
+  'sets:shade': ['shade a region: A&B gray', '给区域上色：A&B gray'],
+  'sets:in': ['elements in a region: A-B 1 2', '在区域里写元素：A-B 1 2'],
+
+  // text, arrow, link, panel, figure
+  'text.mode': ['math: the whole line is math', 'math：整行按数学排'],
+  'text.math': ['the whole line is math', '整行按数学排'],
+  'text.bold': ['bold', '粗体'],
+  'text.align': ['alignment of several lines', '多行时的对齐'],
+  'arrow.len': ['length in px', '长度（px）'],
+  'arrow.both': ['heads on both ends', '两端都有箭头'],
+  'link.route': ['right-angle route', '直角折线'],
+  'link.hv': ['horizontal first', '先横后竖'],
+  'link.vh': ['vertical first', '先竖后横'],
+  'link.from': ['where the arrow starts', '起点位置'],
+  'link.edge': ['edge of the cell', '格子边缘'],
+  'link.center': ['dot in the cell', '格子中心的圆点'],
+  'panel.dir': ['row: blocks side by side', 'row：块横排'],
+  'panel.row': ['side by side', '横排'],
+  'panel.col': ['top to bottom', '竖排'],
+  'figure.cols': ['panels per row', '每行面板数'],
+  'figure.columns': ['align columns or pack rows', '按列对齐或紧排'],
+  'figure.aligned': ['columns line up', '按列对齐'],
+  'figure.packed': ['pack each row', '每行紧排'],
+  'figure.rowgap': ['space between rows', '行距'],
+  'figure.lw': ['line width', '线宽'],
+  'figure.align': ['alignment within a row', '同一行的竖直对齐'],
+  'figure.padding': ['space around the figure', '四周留白'],
+  'figure.background': ['background colour', '背景色'],
+};
+
+/** Words after the first one on a body line: { flags, opts }. Graph has two kinds of lines. */
+const BODY_WORDS = {
+  tree: {
+    flags: ['circle', 'box', 'ellipse', 'tri', 'point', 'none', 'thick', 'dashed', 'noedge', 'double', 'loop', 'hl'],
+    opts: ['edge', 'ecolor', 'left', 'right', 'above', 'below', 'fill', 'stroke', 'hl', 'h', 'w'],
+  },
+  'graph node': {
+    flags: ['circle', 'box', 'ellipse', 'double', 'point', 'none', 'start', 'hl'],
+    opts: ['at', 'label', 'left', 'right', 'above', 'below', 'fill', 'stroke', 'r', 'hl'],
+  },
+  'graph edge': {
+    flags: ['thick', 'dashed', 'dotted', 'wavy', 'swap', 'inline', 'straight', 'noarrow', 'above', 'below', 'hl'],
+    opts: ['label', 'bend', 'color', 'width', 'loop', 'hl'],
+  },
+  plot: { flags: ['dashed', 'dotted', 'thick', 'nolabel'], opts: [] },
+  seq: { flags: ['dashed', 'dotted', 'thick', 'same', 'lost'], opts: ['delay', 'at', 'label', 'color'] },
+  timeline: { flags: [], opts: ['label', 'color'] },
+  sets: { flags: [], opts: ['r', 'rx', 'ry', 'label', 'color'] },
+  link: { flags: ['swap', 'dashed', 'dotted', 'thick'], opts: ['label', 'bend', 'route', 'from', 'color', 'width'] },
+};
+
+/** Words that may follow a directive (colours are added where `colors` is set). */
+const DIRECTIVE_WORDS = {
+  shade: { colors: true },
+  color: { colors: true },
+  group: { colors: true },
+  'array:ptr': { flags: ['above', 'below'] },
+  'array:arc': { flags: ['above', 'below'] },
+  'array:span': { flags: ['above', 'below', 'square'] },
+  'table:span': { flags: ['above', 'below', 'left', 'right', 'square'] },
+  'table:arrow': { opts: ['color'] },
+  'table:path': { opts: ['color'] },
+  'graph:span': { flags: ['above', 'below', 'left', 'right'] },
+  'graph:curve': { flags: ['thick', 'dashed', 'dotted'], colors: true },
+  'plot:hline': { flags: ['solid', 'dotted'], colors: true },
+  'plot:vline': { flags: ['solid', 'dotted'], colors: true },
+  'timeline:mark': { flags: ['solid', 'dotted'], colors: true },
+};
+
+/** Values of body options (header options have theirs in OPT_VALUES). */
+const BODY_VALUES = {
+  'graph.loop': ['above', 'below', 'left', 'right'],
+  'link.route': ['hv', 'vh'],
+  'link.from': ['center', 'edge'],
+};
+
+const COLOR_OPTS = ['fill', 'color', 'stroke', 'ecolor', 'hl', 'background', 'slotfill', 'trifill'];
+const COLOR_WORDS = Object.keys(COLORS).filter((c) => c !== 'grey');
+/** Colour after a label or a node: `5@red`. */
+const AT_KINDS = ['array', 'table', 'tree', 'graph', 'list', 'chains'];
+
+/**
+ * What can be typed at `caret`: { from, to, items: [{ text, label, note, color }], sure }
+ * or null. Replacing source.slice(from, to) by an item's text completes it.
+ * `sure`: nothing else makes sense here, so Enter may accept; elsewhere the word may
+ * be a label, and Enter must keep starting a new line.
+ * Without `explicit` nothing is offered for an empty word.
+ */
+function completionsAt(source, caret, { lang = 'en', explicit = false } = {}) {
+  const lineStart = source.lastIndexOf('\n', caret - 1) + 1;
+  const nl = source.indexOf('\n', caret);
+  const after = source.slice(caret, nl < 0 ? source.length : nl);
+  if (after && !/^\s/.test(after)) return null; // in the middle of a word
+  const before = source.slice(lineStart, caret);
+  if (/^\s*(\/\/|%)/.test(before) || stripComment(before) !== before) return null;
+
+  const tokens = tokenize(before);
+  const last = tokens[tokens.length - 1];
+  const open = last && last.end === before.length && !/\s$/.test(before) ? tokens.pop() : null;
+  // an unfinished quote or bracket is text, not a word to complete
+  if (open && (open.quoted || /["([{]/.test(open.text))) return null;
+  if (!open && (before.split('"').length % 2 === 0)) return null;
+  const word = open ? open.text : '';
+  const wordAt = lineStart + (open ? open.start : before.length);
+  const indented = /^[ \t]/.test(before);
+  const note = (kind, name) => {
+    const n = COMPLETE_NOTES[`${kind}.${name}`] || COMPLETE_NOTES[`.${name}`];
+    return n ? n[lang === 'zh' ? 1 : 0] : '';
+  };
+  const used = new Set(tokens.map((t) => (t.quoted ? '' : t.text.replace(/=.*$/s, '='))));
+
+  const result = (items, typed, sure, from = caret - typed.length) => {
+    const q = typed.toLowerCase();
+    const list = items.filter((it) => it.label.toLowerCase().startsWith(q));
+    // a finished word needs no help
+    if (!list.length || (list.length === 1 && list[0].text.trim() === typed)) return null;
+    return { from, to: caret, items: list, sure: sure && list.every((it) => it.label !== typed) };
+  };
+  const colours = () => COLOR_WORDS.map((c) => ({ text: c, label: c, note: '', color: COLORS[c].fill }));
+  const words = (kind, flags, opts) => [
+    ...flags.filter((f) => !used.has(f)).map((f) => ({ text: f, label: f, note: note(kind, f) })),
+    ...opts.filter((o) => !used.has(`${o}=`)).map((o) => ({ text: `${o}=`, label: `${o}=`, note: note(kind, o) })),
+  ];
+  /** `key=…`: its values. */
+  const values = (kind) => {
+    const m = word.match(/^([A-Za-z][\w-]*)=(.*)$/s);
+    if (!m) return undefined;
+    const key = m[1].toLowerCase();
+    if (COLOR_OPTS.includes(key)) return result(colours(), m[2], true);
+    const list = OPT_VALUES[`${kind}.${key}`] || BODY_VALUES[`${kind}.${key}`];
+    return list ? result(list.map((v) => ({ text: v, label: v, note: note(kind, v) })), m[2], true) : null;
+  };
+
+  if (!indented) {
+    if (!tokens.length) {
+      if (!word && !explicit) return null;
+      const heads = [...BLOCK_KINDS, 'link', 'panel', 'figure'];
+      return result(heads.map((k) => ({ text: `${k} `, label: k, note: note('block', k) })), word, true, wordAt);
+    }
+    const kind = tokens[0].text.toLowerCase();
+    if (kind === 'link') return bodyWords('link', tokens.length > 3);
+    if (!KNOWN_OPTS[kind]) return null;
+    const byValue = values(kind);
+    if (byValue !== undefined) return byValue;
+    if (!word && !explicit) return null;
+    const flags = kind === 'figure' ? ['packed'] : HEADER_FLAGS[kind] || [];
+    const items = words(kind, flags, KNOWN_OPTS[kind].filter((o) => !flags.includes(o)));
+    // the first word of a header is usually the block's name
+    return result(items, word, kind === 'figure' || (tokens.length > 1 && !['panel', 'text', 'arrow'].includes(kind)));
+  }
+
+  // a body line: find its block
+  const above = source.slice(0, lineStart).split('\n');
+  let kind = '';
+  for (let i = above.length - 1; i >= 0 && !kind; i--) {
+    if (/^\S/.test(above[i]) && !/^(\/\/|%)/.test(above[i])) kind = above[i].trim().split(/\s+/)[0].toLowerCase();
+  }
+  if (!DIRECTIVES[kind] && kind !== 'link') return null;
+
+  if (!tokens.length) {
+    const at = coloured();
+    if (at !== undefined) return at;
+    // Two letters at least: one letter is most often a label
+    if (word.length < 2 && !explicit) return null;
+    return result((DIRECTIVES[kind] || []).map((d) => {
+      const n = COMPLETE_NOTES[`${kind}:${d}`];
+      return { text: `${d}: `, label: `${d}:`, note: n ? n[lang === 'zh' ? 1 : 0] : '' };
+    }), word, false, wordAt);
+  }
+
+  const directive = tokens[0].text.match(/^([a-z]+):$/);
+  if (directive && (DIRECTIVES[kind] || []).includes(directive[1])) {
+    const name = directive[1];
+    const spec = DIRECTIVE_WORDS[`${kind}:${name}`] || (kind === 'sets' && name === 'in' ? null : DIRECTIVE_WORDS[name]);
+    if (!spec) return null;
+    const byValue = values(kind);
+    if (byValue !== undefined) return byValue;
+    if (!word && !explicit) return null;
+    const items = [...words(kind, spec.flags || [], spec.opts || []), ...(spec.colors ? colours() : [])];
+    return result(items, word, false);
+  }
+  const at = coloured();
+  if (at !== undefined) return at;
+  if (kind === 'graph') {
+    const edge = tokens.some((t) => !t.quoted && /(<->|->|<-|--)/.test(t.text) && !/=/.test(t.text));
+    // the word right after the arrow is a node
+    if (edge && /(->|<-|--)$/.test(tokens[tokens.length - 1].text)) return null;
+    return bodyWords(edge ? 'graph edge' : 'graph node', true);
+  }
+  if (kind === 'link') return bodyWords('link', tokens.length > 2);
+  return BODY_WORDS[kind] ? bodyWords(kind, true) : null;
+
+  /** `label@…`: colours; undefined when the word is not of that form. */
+  function coloured() {
+    const m = AT_KINDS.includes(kind) ? word.match(/^(.+)@([#\w]*)$/s) : null;
+    return m ? result(colours(), m[2], true) : undefined;
+  }
+
+  function bodyWords(group, ready) {
+    const k = group.split(' ')[0];
+    const byValue = values(k);
+    if (byValue !== undefined) return byValue;
+    if (!ready || (!word && !explicit)) return null;
+    const { flags, opts } = BODY_WORDS[group];
+    // nodes of a tree take no free words, so a flag there is certain
+    return result([...words(k, flags, opts), ...colours()], word, group === 'tree');
+  }
+}
+
+/*
+ * Figure Suite — the completion popup of the source editor (see complete.js).
+ */
+
+class SourceSuggest {
+  /** `lang` is a function: 'en' or 'zh' for the notes. */
+  constructor(textarea, lang) {
+    this.ta = textarea;
+    this.lang = lang;
+    this.hit = null;
+    this.index = 0;
+    this.moved = false;
+    this.el = textarea.parentElement.createDiv({ cls: 'fs-suggest', attr: { role: 'listbox' } });
+    this.el.hide();
+    textarea.addEventListener('input', (e) => {
+      if (e.isComposing) return;
+      // deleting narrows an open list but never opens one
+      const typed = !e.inputType || e.inputType === 'insertText' || e.inputType === 'insertFromComposition';
+      if (typed || this.hit) this.update(); else this.hide();
+    });
+    // some input methods send their last input event before the composition ends
+    textarea.addEventListener('compositionend', () => this.update());
+    textarea.addEventListener('blur', () => this.hide());
+    textarea.addEventListener('scroll', () => this.hide());
+    textarea.addEventListener('pointerdown', () => this.hide());
+  }
+
+  hide() {
+    this.hit = null;
+    this.el.hide();
+  }
+
+  update(explicit = false) {
+    const { ta } = this;
+    const hit = ta.selectionStart === ta.selectionEnd
+      ? completionsAt(ta.value, ta.selectionStart, { lang: this.lang(), explicit }) : null;
+    if (!hit) { this.hide(); return; }
+    this.hit = hit;
+    this.index = 0;
+    this.moved = explicit;
+    this.draw();
+  }
+
+  draw() {
+    const { el, hit } = this;
+    el.empty();
+    this.rows = hit.items.map((it, k) => {
+      const row = el.createDiv({ cls: 'fs-suggest-row', attr: { role: 'option' } });
+      if (it.color) {
+        const dot = row.createSpan('fs-swatch');
+        dot.setCssProps({ '--fs-swatch': it.color === 'none' ? 'transparent' : it.color });
+      }
+      row.createSpan({ cls: 'fs-suggest-word', text: it.label });
+      if (it.note) row.createSpan({ cls: 'fs-suggest-note', text: it.note });
+      // pointerdown: a click would take the focus from the text first
+      row.addEventListener('pointerdown', (e) => { e.preventDefault(); this.accept(k); });
+      row.addEventListener('mousedown', (e) => e.preventDefault());
+      return row;
+    });
+    el.show();
+    this.mark();
+    this.place();
+  }
+
+  mark() {
+    // the first row stands out only when Enter would take it
+    const strong = this.moved || this.hit.sure;
+    this.rows.forEach((r, k) => {
+      r.toggleClass('is-selected', k === this.index && strong);
+      r.toggleClass('is-first', k === this.index && !strong);
+    });
+    this.rows[this.index].scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Below the word being typed, or above it near the bottom edge. */
+  place() {
+    const { ta, el, hit } = this;
+    const css = getComputedStyle(ta);
+    const lineHeight = parseFloat(css.lineHeight) || 20;
+    const before = ta.value.slice(0, hit.from);
+    const row = before.split('\n').length - 1;
+    // the width of the text before the word (wide characters, tabs)
+    const probe = ta.parentElement.createDiv({ cls: 'fs-source fs-probe', text: before.slice(before.lastIndexOf('\n') + 1) });
+    const x = ta.offsetLeft + parseFloat(css.paddingLeft) + probe.getBoundingClientRect().width - ta.scrollLeft;
+    probe.remove();
+    const top = ta.offsetTop + parseFloat(css.paddingTop) + row * lineHeight - ta.scrollTop;
+    const h = el.offsetHeight;
+    const below = top + lineHeight + 4;
+    const fits = below + h <= ta.offsetTop + ta.offsetHeight || top - h - 2 < 0;
+    el.setCssProps({
+      '--fs-x': `${Math.max(0, Math.min(x, ta.parentElement.clientWidth - el.offsetWidth - 4))}px`,
+      '--fs-y': `${fits ? below : top - h - 2}px`,
+    });
+  }
+
+  accept(k) {
+    const { hit, ta } = this;
+    const it = hit.items[k];
+    this.hide();
+    ta.focus();
+    ta.setSelectionRange(hit.from, hit.to);
+    document.execCommand('insertText', false, it.text);
+    // `grid=` goes on with its values
+    if (it.text.endsWith('=')) this.update(true);
+    else this.hide();
+  }
+
+  /** True when the popup used the key. */
+  key(e) {
+    if (e.ctrlKey && e.code === 'Space') { this.update(true); return true; }
+    if (!this.hit) return false;
+    if (e.metaKey || e.ctrlKey || e.altKey) { this.hide(); return false; }
+    switch (e.key) {
+      case 'ArrowDown':
+      case 'ArrowUp': {
+        const n = this.rows.length;
+        if (this.moved || this.hit.sure || e.key === 'ArrowUp') this.index = (this.index + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        this.moved = true;
+        this.mark();
+        return true;
+      }
+      case 'Tab':
+        if (e.shiftKey) return false;
+        this.accept(this.index);
+        return true;
+      case 'Enter':
+        if (e.shiftKey || !(this.moved || this.hit.sure)) { this.hide(); return false; }
+        this.accept(this.index);
+        return true;
+      case 'ArrowLeft': case 'ArrowRight': case 'Home': case 'End': case 'PageUp': case 'PageDown':
+        this.hide();
+        return false;
+      default:
+        return false;
+    }
+  }
+}
+
+/*
  * Figure Suite — the drawing panel: source editor, live preview, exports.
  */
 
@@ -6362,10 +7551,10 @@ class TemplatePicker extends FuzzySuggestModal {
     super(app);
     this.onPick = onPick;
     this.append = false;
-    this.setPlaceholder('Pick a template…');
+    this.setPlaceholder(T('Pick a template…'));
     this.setInstructions([
-      { command: '↵', purpose: 'replace the source (undo with Mod+Z)' },
-      { command: 'shift ↵', purpose: 'append as another block' },
+      { command: '↵', purpose: T('replace the source (undo with Mod+Z)') },
+      { command: 'shift ↵', purpose: T('append as another block') },
     ]);
     this.scope.register(['Shift'], 'Enter', (evt) => {
       this.append = true;
@@ -6376,21 +7565,38 @@ class TemplatePicker extends FuzzySuggestModal {
 
   getItems() { return TEMPLATES; }
 
-  getItemText(t) { return `${t.group} › ${t.name}`; }
+  getItemText(t) { return `${T(t.group)} › ${T(t.name)}`; }
 
   onChooseItem(t, evt) { this.onPick(t, this.append || !!(evt && evt.shiftKey)); }
 }
 
-/** Obsidian's interface language → 'zh' or 'en' for the syntax reference. */
-function uiLanguage() {
-  let l = '';
-  try {
-    const obs = require('obsidian');
-    if (typeof obs.getLanguage === 'function') l = obs.getLanguage();   // Obsidian 1.8.7+
-    else if (obs.moment) l = obs.moment.locale();                       // older: moment follows the UI language
-  } catch (e) { /* fall back to English */ }
-  return String(l || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+/** The drafts kept from earlier: newest first. */
+class DraftPicker extends FuzzySuggestModal {
+  constructor(app, drafts, onPick) {
+    super(app);
+    this.drafts = drafts;
+    this.onPick = onPick;
+    this.emptyStateText = T('No earlier drafts.');
+    this.setPlaceholder(T('Go back to an earlier draft…'));
+    this.setInstructions([{ command: '↵', purpose: T('replace the source (undo with Mod+Z)') }]);
+  }
+
+  getItems() { return this.drafts; }
+
+  getItemText(d) { return d.text.split('\n').map((l) => l.trim()).filter(Boolean).join(' · ').slice(0, 300); }
+
+  renderSuggestion(match, el) {
+    const d = match.item;
+    el.addClass('fs-draft');
+    el.createDiv({ cls: 'fs-draft-text', text: this.getItemText(d) });
+    el.createDiv({ cls: 'fs-draft-time', text: window.moment(d.time).fromNow() });
+  }
+
+  onChooseItem(d) { this.onPick(d); }
 }
+
+/** Colours offered for a clicked shape; others can be typed in the source. */
+const PICK_COLORS = ['white', 'light', 'shade', 'gray', 'dark', 'black', 'red', 'pink', 'orange', 'yellow', 'green', 'lightgreen', 'blue', 'lightblue', 'purple'].filter((c) => COLORS[c]);
 
 /** Append text with `code` spans to el. */
 function richText(el, text) {
@@ -6416,6 +7622,30 @@ class FigureModal extends Modal {
     this.result = null;
     this.dirty = false;
     this.finished = false;
+    // Obsidian sees Escape before the page does, and its own handler closes the panel: a
+    // scope of our own lets Escape first close what is open inside.
+    const outer = this.scope;
+    this.scope = new Scope(outer && outer.parent);
+    if (this.scope.setTabFocusContainerEl) this.scope.setTabFocusContainerEl(this.containerEl);
+    this.scope.register([], 'Escape', (event) => {
+      if (event.isComposing) return undefined; // the input method's
+      if (!this.escapeInside()) this.close();
+      return false;
+    });
+  }
+
+  /** Escape: close the innermost thing that is open. False when only the panel is left. */
+  escapeInside() {
+    const { activeElement } = activeDocument;
+    if (this.confirming) this.keepEditing();
+    else if (this.suggest.hit) this.suggest.hide();
+    else if (this.pick) {
+      this.closePick();
+      this.textarea.focus();
+    } else if (this.helpEl.isShown() && this.helpEl.contains(activeElement)) {
+      if (this.helpSearch.value) this.clearHelpSearch(); else this.toggleHelp();
+    } else return false;
+    return true;
   }
 
   get settings() { return this.plugin.settings; }
@@ -6424,19 +7654,30 @@ class FigureModal extends Modal {
     const { modalEl, contentEl } = this;
     modalEl.addClass('fs-modal');
     contentEl.empty();
-    this.titleEl.setText(this.editing ? `Edit figure — ${this.editing.file.name}` : this.restored ? 'New figure (draft restored)' : 'New figure');
+    this.titleEl.setText(T(this.editing ? `Edit figure — ${this.editing.file.name}` : this.restored ? 'New figure (draft restored)' : 'New figure'));
 
     // toolbar
     const bar = contentEl.createDiv('fs-toolbar');
-    this.button(bar, 'layout-template', 'Templates', () => new TemplatePicker(this.app, (t, append) => this.insertTemplate(t, append)).open());
-    this.button(bar, 'file-plus', 'New (clear)', () => this.setSource('', true));
-    this.helpBtn = this.button(bar, 'circle-help', 'Syntax help', () => this.toggleHelp());
+    this.button(bar, 'layout-template', T('Templates'), () => new TemplatePicker(this.app, (t, append) => this.insertTemplate(t, append)).open());
+    this.button(bar, 'file-plus', T('New (clear)'), () => {
+      this.plugin.keepDraft(this.textarea.value);
+      this.setSource('', true);
+    });
+    this.button(bar, 'history', T('Earlier drafts'), () => {
+      // the text on screen is not an earlier one
+      const drafts = this.settings.drafts.filter((d) => d.text !== this.textarea.value);
+      new DraftPicker(this.app, drafts, (d) => {
+        this.plugin.keepDraft(this.textarea.value);
+        this.replaceAll(d.text);
+      }).open();
+    });
+    this.helpBtn = this.button(bar, 'circle-help', T('Syntax help'), () => this.toggleHelp());
     bar.createDiv('fs-spacer');
-    this.button(bar, 'zoom-out', 'Zoom out', () => this.setZoom(this.zoom / 1.25));
-    this.zoomLabel = bar.createEl('button', { cls: 'fs-zoom-label', text: '100%', attr: { 'aria-label': 'Reset zoom' } });
+    this.button(bar, 'zoom-out', T('Zoom out'), () => this.setZoom(this.zoom / 1.25));
+    this.zoomLabel = bar.createEl('button', { cls: 'fs-zoom-label', text: '100%', attr: { 'aria-label': T('Reset zoom') } });
     this.zoomLabel.onclick = () => this.setZoom(1);
-    this.button(bar, 'zoom-in', 'Zoom in', () => this.setZoom(this.zoom * 1.25));
-    this.button(bar, 'maximize', 'Fit', () => this.fit());
+    this.button(bar, 'zoom-in', T('Zoom in'), () => this.setZoom(this.zoom * 1.25));
+    this.button(bar, 'maximize', T('Fit'), () => this.fit());
 
     // main area
     const main = contentEl.createDiv('fs-main');
@@ -6447,7 +7688,7 @@ class FigureModal extends Modal {
         spellcheck: 'false',
         autocapitalize: 'off',
         autocomplete: 'off',
-        placeholder: 'Pick a template (first toolbar button), or type e.g.\n\ntree\n  15\n    6\n    18\n\narray A\n  5 2 4 6 1 3\n  shade: 2',
+        placeholder: T('Pick a template (first toolbar button), or type e.g.\n\ntree\n  15\n    6\n    18\n\narray A\n  5 2 4 6 1 3\n  shade: 2'),
       },
     });
     this.errorsEl = left.createDiv('fs-errors');
@@ -6484,14 +7725,15 @@ class FigureModal extends Modal {
     this.formatSel.onchange = syncFormat;
     syncFormat();
     foot.createDiv('fs-spacer');
-    this.textBtn(foot, 'Copy PNG', () => this.copy('png'));
-    this.textBtn(foot, 'Copy SVG', () => this.copy('svg'));
+    this.textBtn(foot, T('Copy PNG'), () => this.copy('png'));
+    this.textBtn(foot, T('Copy SVG'), () => this.copy('svg'));
     const canInsert = this.editing || (this.target && this.target.editor);
     // without an editor the primary button already saves (and copies the link)
-    if (!this.editing && canInsert) this.textBtn(foot, 'Save file', () => this.save(false));
-    this.primary = this.textBtn(foot, this.editing ? 'Update' : canInsert ? 'Insert' : 'Save & copy link', () => (this.editing ? this.update() : this.save(!!canInsert)), true);
+    if (!this.editing && canInsert) this.textBtn(foot, T('Save file'), () => this.save(false));
+    this.primary = this.textBtn(foot, T(this.editing ? 'Update' : canInsert ? 'Insert' : 'Save & copy link'), () => (this.editing ? this.update() : this.save(!!canInsert)), true);
     this.primary.setAttr('aria-label', 'Mod+Enter');
 
+    this.suggest = new SourceSuggest(this.textarea, () => this.noteLanguage());
     this.wireEditor();
     this.wirePreviewDrag();
     this.textarea.value = this.initial;
@@ -6520,7 +7762,7 @@ class FigureModal extends Modal {
     b.onclick = async () => {
       if (b.disabled) return;
       b.disabled = true;
-      try { await onClick(); } catch (err) { console.error(err); new Notice(`Figure Suite: ${err.message || err}`); } finally { b.disabled = false; }
+      try { await onClick(); } catch (err) { console.error(err); new Notice(T(`Figure Suite: ${err.message || err}`)); } finally { b.disabled = false; }
     };
     return b;
   }
@@ -6536,15 +7778,21 @@ class FigureModal extends Modal {
     if (show && !this.helpEl.childElementCount) this.buildHelp();
     this.helpEl.toggle(show);
     this.helpBtn.toggleClass('is-active', show);
-    if (show && this.helpSearch) this.helpSearch.focus();
+    if (!show) this.textarea.focus();
+    else if (this.helpSearch) this.helpSearch.focus();
+  }
+
+  /** Language of the syntax reference and of the completion notes. */
+  noteLanguage() {
+    const pref = this.settings.helpLanguage;
+    return pref === 'en' || pref === 'zh' ? pref : uiLanguage();
   }
 
   /** The syntax reference: section links, search, and examples that can be inserted. */
   buildHelp() {
     const el = this.helpEl;
     el.empty();
-    const pref = this.settings.helpLanguage;
-    const lang = pref === 'en' || pref === 'zh' ? pref : uiLanguage();
+    const lang = this.noteLanguage();
     const t = (o) => o[lang] || o.en;
     const L = lang === 'zh'
       ? { search: '搜索语法…', insert: '插入', none: '没有匹配的内容。', other: 'English', inserted: '已插入到末尾' }
@@ -6552,13 +7800,13 @@ class FigureModal extends Modal {
 
     const head = el.createDiv('fs-help-head');
     this.helpSearch = head.createEl('input', { type: 'search', cls: 'fs-help-search', attr: { placeholder: L.search, spellcheck: 'false' } });
-    const langBtn = head.createEl('button', { text: L.other, cls: 'fs-help-lang', attr: { 'aria-label': 'Language of this reference' } });
+    const langBtn = head.createEl('button', { text: L.other, cls: 'fs-help-lang', attr: { 'aria-label': T('Language of this reference') } });
     langBtn.onclick = async () => {
       this.settings.helpLanguage = lang === 'zh' ? 'en' : 'zh';
       await this.plugin.saveSettings();
       this.buildHelp();
     };
-    const close = head.createEl('button', { cls: 'fs-help-close clickable-icon', attr: { 'aria-label': 'Close' } });
+    const close = head.createEl('button', { cls: 'fs-help-close clickable-icon', attr: { 'aria-label': T('Close') } });
     setIcon(close, 'x');
     if (!close.querySelector('svg')) close.setText('×');
     close.onclick = () => this.toggleHelp();
@@ -6634,9 +7882,7 @@ class FigureModal extends Modal {
       empty.toggle(!any);
     };
     this.helpSearch.addEventListener('input', filter);
-    this.helpSearch.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.helpSearch.value) { e.preventDefault(); e.stopPropagation(); this.helpSearch.value = ''; filter(); }
-    });
+    this.clearHelpSearch = () => { this.helpSearch.value = ''; filter(); };
   }
 
   /* ---------- source editing ---------- */
@@ -6675,27 +7921,39 @@ class FigureModal extends Modal {
       apply();
       this.initial = this.textarea.value;
       this.dirty = false;
-      this.setNote(text, { label: 'Undo', run: () => { this.setSource(before, true); this.setNote(''); } });
-    } else this.setNote(text, { label: 'Use it', run: () => { apply(); this.setNote(''); } });
+      this.setNote(text, { label: T('Undo'), run: () => { this.setSource(before, true); this.setNote(''); } });
+    } else this.setNote(text, { label: T('Use it'), run: () => { apply(); this.setNote(''); } });
     return true;
   }
 
   insertTemplate(t, append) {
     const cur = this.textarea.value;
     const next = append && cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${t.source}\n` : `${t.source}\n`;
-    this.setSource(next, true);
+    if (!append) this.plugin.keepDraft(cur);
+    this.replaceAll(next);
+  }
+
+  /** Another figure altogether (undo brings the old one back). */
+  replaceAll(text) {
+    this.setSource(text, true);
     this.userZoomed = false;
     window.clearTimeout(this.timer);
     this.render();
     this.fit(true);
+    if (!this.editing) this.plugin.saveDraft(text);
   }
 
   onInput() {
+    this.closePick(); // lines may have moved
     this.dirty = true;
     window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       this.render();
-      if (!this.editing) this.plugin.saveDraft(this.textarea.value);
+      if (this.editing) return;
+      const text = this.textarea.value;
+      // everything deleted: the figure that was there stays among the drafts
+      if (!text.trim()) this.plugin.keepDraft(this.settings.draft);
+      this.plugin.saveDraft(text);
     }, 90);
   }
 
@@ -6704,6 +7962,11 @@ class FigureModal extends Modal {
     ta.addEventListener('input', () => this.onInput());
     ta.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return; // Enter / Tab belong to the input method
+      if (this.suggest.key(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === 'Enter') {
         e.preventDefault();
@@ -6728,6 +7991,7 @@ class FigureModal extends Modal {
         const head = line.trim().split(/\s+/)[0];
         if (!indent && BLOCK_KINDS.includes(head) && !['arrow', 'text', 'space'].includes(head)) indent = '  ';
         document.execCommand('insertText', false, `\n${indent}`);
+        this.suggest.hide();
       }
     });
   }
@@ -6739,7 +8003,7 @@ class FigureModal extends Modal {
     const s = ta.selectionStart;
     const e = ta.selectionEnd;
     const lineStart = v.lastIndexOf('\n', s - 1) + 1;
-    if (dir > 0 && s === e) { document.execCommand('insertText', false, '  '); return; }
+    if (dir > 0 && s === e) { document.execCommand('insertText', false, '  '); this.suggest.hide(); return; }
     const lineEnd = v.indexOf('\n', e - (e > s && v[e - 1] === '\n' ? 1 : 0));
     const end = lineEnd < 0 ? v.length : lineEnd;
     const block = v.slice(lineStart, end);
@@ -6792,7 +8056,7 @@ class FigureModal extends Modal {
     } catch (err) {
       console.error(err);
       this.errorsEl.empty();
-      this.errorsEl.createDiv({ cls: 'fs-error', text: `Internal error: ${err.message}` });
+      this.errorsEl.createDiv({ cls: 'fs-error', text: T(`Internal error: ${err.message}`) });
       return;
     }
     this.result = res;
@@ -6801,7 +8065,7 @@ class FigureModal extends Modal {
     this.paper.empty();
     if (res.empty) {
       this.paper.addClass('is-empty');
-      this.paper.createDiv({ cls: 'fs-empty', text: 'Type a block (array, table, tree, graph, list, chains…) or pick a template.' });
+      this.paper.createDiv({ cls: 'fs-empty', text: T('Type a block (array, table, tree, graph, list, chains…) or pick a template.') });
     } else {
       this.paper.removeClass('is-empty');
       this.paper.appendChild(svg);
@@ -6811,11 +8075,11 @@ class FigureModal extends Modal {
     this.errorsEl.empty();
     for (const err of res.errors) {
       const row = this.errorsEl.createDiv({ cls: err.warn ? 'fs-error is-warn' : 'fs-error' });
-      row.createSpan({ cls: 'fs-error-line', text: `Line ${err.line}` });
-      row.createSpan({ text: ` ${err.msg}` });
+      row.createSpan({ cls: 'fs-error-line', text: T(`Line ${err.line}`) });
+      row.createSpan({ text: ` ${T(err.msg)}` });
       row.onclick = () => this.gotoLine(err.line);
     }
-    this.statusEl.setText(res.empty ? '' : `${res.width} × ${res.height} px${res.hits.length ? ' · drag graph nodes to move them' : ''}`);
+    this.statusEl.setText(res.empty ? '' : `${res.width} × ${res.height} px${res.picks.length ? T(' · click a shape to edit it') : ''}${res.hits.length ? T(' · drag graph nodes to move them') : ''}`);
   }
 
   applyZoom() {
@@ -6823,6 +8087,7 @@ class FigureModal extends Modal {
     this.svgEl.setAttribute('width', String(this.result.width * this.zoom));
     this.svgEl.setAttribute('height', String(this.result.height * this.zoom));
     this.zoomLabel.setText(`${Math.round(this.zoom * 100)}%`);
+    this.placePick();
   }
 
   setZoom(z, user = true) {
@@ -6859,10 +8124,29 @@ class FigureModal extends Modal {
     };
     el.addEventListener('pointermove', (e) => {
       if (this.drag) return;
-      el.toggleClass('fs-can-drag', !!hitAt(e));
+      const drag = !!hitAt(e);
+      el.toggleClass('fs-can-drag', drag);
+      el.toggleClass('fs-can-pick', !drag && this.hasFigure() && !!pickAt(this.result.picks, ...toSvg(e)));
     });
+    // a click on a shape: its line in the source, its label and its colour
+    let press = null;
+    el.addEventListener('pointerdown', (e) => { press = e.button === 0 ? [e.clientX, e.clientY] : null; });
+    el.addEventListener('pointerup', (e) => {
+      if (!press || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 3) return;
+      press = null;
+      if (e.target.closest('.fs-pick') || !this.hasFigure() || (this.drag && this.drag.moved)) return;
+      // the text may be newer than the drawing
+      window.clearTimeout(this.timer);
+      this.render();
+      const pick = this.hasFigure() && pickAt(this.result.picks, ...toSvg(e));
+      if (pick) this.openPick(pick); else this.closePick();
+    });
+    el.addEventListener('dblclick', (e) => {
+      if (this.pickInput && !e.target.closest('.fs-pick')) { this.pickInput.focus(); this.pickInput.select(); }
+    });
+    el.addEventListener('scroll', () => this.placePick());
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || e.target.closest('.fs-pick')) return;
       const hit = hitAt(e);
       if (!hit) return;
       e.preventDefault();
@@ -6876,6 +8160,8 @@ class FigureModal extends Modal {
     el.addEventListener('pointermove', (e) => {
       const d = this.drag;
       if (!d) return;
+      if (!d.moved && Math.hypot(e.clientX - d.cx, e.clientY - d.cy) <= 3) return; // still a click
+      this.closePick();
       let ux = d.hit.ux + ((e.clientX - d.cx) * d.k) / d.hit.unit;
       let uy = d.hit.uy - ((e.clientY - d.cy) * d.k) / d.hit.unit;
       if (!e.altKey) { ux = Math.round(ux * 10) / 10; uy = Math.round(uy * 10) / 10; }
@@ -6905,6 +8191,150 @@ class FigureModal extends Modal {
     }, { passive: false });
   }
 
+  /* ---------- editing a clicked shape ---------- */
+
+  hasFigure() { return !!(this.svgEl && this.result && !this.result.empty); }
+
+  /** Select the shape's source and show its label and colours next to it. */
+  openPick(pick) {
+    this.closePick();
+    const now = readPick(this.textarea.value, pick);
+    if (!now) return;
+    this.selectSource(now.from, now.to, pick.line);
+    this.pick = pick;
+    if (now.text !== undefined || now.color !== undefined) this.buildPick(now);
+    this.markPick();
+  }
+
+  closePick() {
+    this.pick = null;
+    this.pickInput = null;
+    if (this.pickEl) this.pickEl.remove();
+    this.pickEl = null;
+    if (this.markEl) this.markEl.remove();
+    this.markEl = null;
+  }
+
+  buildPick(now) {
+    const box = this.previewEl.createDiv('fs-pick');
+    this.pickEl = box;
+    if (now.text !== undefined) {
+      const input = box.createEl('input', { type: 'text', cls: 'fs-pick-text', attr: { spellcheck: 'false', 'aria-label': T('Label') } });
+      input.value = now.text;
+      this.pickInput = input;
+      input.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.applyPick({ text: input.value }, true);
+      });
+      input.addEventListener('change', () => this.applyPick({ text: input.value }));
+    }
+    if (now.color !== undefined) {
+      const row = box.createDiv('fs-pick-colors');
+      const add = (name, label) => {
+        const b = row.createEl('button', { cls: 'fs-swatch-btn', attr: { 'aria-label': label, 'aria-pressed': String((now.color || null) === name) } });
+        if (name) b.createSpan('fs-swatch').setCssProps({ '--fs-swatch': COLORS[name].fill });
+        else setIcon(b, 'ban');
+        b.toggleClass('is-active', (now.color || null) === name);
+        // keep the text field's focus, so that its `change` does not come in between
+        b.addEventListener('pointerdown', (e) => e.preventDefault());
+        b.onclick = () => {
+          if (this.pickInput && this.pickInput.value !== now.text) this.applyPick({ text: this.pickInput.value });
+          this.applyPick({ color: name });
+        };
+      };
+      add(null, T('Default colour'));
+      PICK_COLORS.forEach((c) => add(c, c));
+    }
+  }
+
+  /** Change the source, draw again and stay on the same shape. */
+  applyPick(change, close = false) {
+    const { pick } = this;
+    if (!pick || this.applying) return; // focusing the source below makes the text field report its change again
+    const nth = this.result.picks.filter((p) => p.block === pick.block && p.type === pick.type).indexOf(pick);
+    const before = this.textarea.value;
+    const next = editPick(before, pick, change);
+    const inInput = activeDocument.activeElement === this.pickInput;
+    if (next !== before) {
+      this.replaceSource(next);
+      window.clearTimeout(this.timer);
+      this.render();
+      if (!this.editing) this.plugin.saveDraft(next);
+    }
+    const same = this.result.picks.filter((p) => p.block === pick.block && p.type === pick.type)[nth];
+    if (close || !same) {
+      this.closePick();
+      this.textarea.focus();
+      return;
+    }
+    this.openPick(same);
+    if (inInput && this.pickInput) this.pickInput.focus();
+  }
+
+  /** Replace the changed part only: one undo step, and the rest keeps its place. */
+  replaceSource(next) {
+    const ta = this.textarea;
+    const old = ta.value;
+    this.applying = true;
+    let a = 0;
+    while (a < old.length && a < next.length && old[a] === next[a]) a++;
+    let b = 0;
+    while (b < old.length - a && b < next.length - a && old[old.length - 1 - b] === next[next.length - 1 - b]) b++;
+    ta.focus();
+    ta.setSelectionRange(a, old.length - b);
+    const put = next.slice(a, next.length - b);
+    const ok = put ? document.execCommand('insertText', false, put) : document.execCommand('delete');
+    if (!ok || ta.value !== next) ta.value = next;
+    this.applying = false;
+    this.suggest.hide();
+    this.dirty = true;
+  }
+
+  /** Outline the picked shape in the drawing. */
+  markPick() {
+    const p = this.pick;
+    if (this.markEl) this.markEl.remove();
+    this.markEl = null;
+    if (!p || !this.hasFigure()) return;
+    const NS = 'http://www.w3.org/2000/svg';
+    const el = activeDocument.createElementNS(NS, p.path ? 'polyline' : 'rect');
+    const set = (o) => Object.entries(o).forEach(([k, v]) => el.setAttribute(k, String(v)));
+    if (p.path) set({ points: p.path.map((q) => q.join(',')).join(' '), fill: 'none', 'stroke-width': 7, 'stroke-opacity': 0.35 });
+    else set({ x: p.cx - p.hw - 2, y: p.cy - p.hh - 2, width: p.hw * 2 + 4, height: p.hh * 2 + 4, rx: p.round ? Math.min(p.hw, p.hh) + 2 : 3, fill: 'none', 'stroke-width': 2 });
+    set({ stroke: getComputedStyle(this.previewEl).getPropertyValue('--interactive-accent').trim() || '#4a7dff', 'pointer-events': 'none' });
+    this.svgEl.appendChild(el);
+    this.markEl = el;
+    this.placePick();
+  }
+
+  /** The little editor sits under the shape, or above it near the bottom. */
+  placePick() {
+    const [p, box, pane] = [this.pick, this.pickEl, this.previewEl];
+    if (!p || !box || !this.markEl) return;
+    const shape = this.markEl.getBoundingClientRect();
+    const frame = pane.getBoundingClientRect();
+    const room = { w: pane.clientWidth, h: pane.clientHeight };
+    const below = shape.bottom - frame.top + 8;
+    const y = below + box.offsetHeight <= room.h ? below : Math.max(4, shape.top - frame.top - box.offsetHeight - 8);
+    const x = Math.max(4, Math.min((shape.left + shape.right) / 2 - frame.left - box.offsetWidth / 2, room.w - box.offsetWidth - 4));
+    // in the scrolled content
+    box.setCssProps({ '--fs-x': `${x + pane.scrollLeft}px`, '--fs-y': `${y + pane.scrollTop}px` });
+  }
+
+  /** Select a part of the source and bring its line into view. */
+  selectSource(from, to, line) {
+    const ta = this.textarea;
+    ta.focus();
+    ta.setSelectionRange(from, to);
+    const lh = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+    const y = (line - 1) * lh;
+    if (y < ta.scrollTop + lh || y > ta.scrollTop + ta.clientHeight - 3 * lh) ta.scrollTop = Math.max(0, y - 3 * lh);
+    this.suggest.hide();
+  }
+
   /* ---------- output ---------- */
 
   exportSettings(format) {
@@ -6916,7 +8346,7 @@ class FigureModal extends Modal {
     window.clearTimeout(this.timer);
     this.render();
     const source = this.textarea.value;
-    if (!source.trim() || (this.result && this.result.empty)) throw new Error('Nothing to export yet');
+    if (!source.trim() || (this.result && this.result.empty)) throw new Error(T('Nothing to export yet'));
     return exportFigure(source, format, this.exportSettings(format));
   }
 
@@ -6924,7 +8354,7 @@ class FigureModal extends Modal {
     const out = await this.build(format);
     if (format === 'png') await copyPng(out.bytes);
     else await copyText(new TextDecoder().decode(out.bytes));
-    new Notice(`Copied ${format.toUpperCase()} to clipboard`);
+    new Notice(T(`Copied ${format.toUpperCase()} to clipboard`));
   }
 
   async save(insert) {
@@ -6937,13 +8367,14 @@ class FigureModal extends Modal {
     const link = this.plugin.embedLink(file, notePath, out);
     if (insert && this.target && this.target.editor) {
       this.plugin.insertOnOwnLine(this.target.editor, link);
-      new Notice(`Inserted ${file.name}`);
+      new Notice(T(`Inserted ${file.name}`));
     } else {
       await copyText(link).catch(() => {});
-      new Notice(`Saved ${file.path} — embed link copied`);
+      new Notice(T(`Saved ${file.path} — embed link copied`));
     }
     this.finished = true;
     this.plugin.saveDraft('');
+    this.plugin.dropDraft(this.textarea.value);
     this.close();
   }
 
@@ -6955,8 +8386,8 @@ class FigureModal extends Modal {
     await this.plugin.refreshLinkWidths(file, oldWidth, out);
     this.plugin.refreshEmbeds(file);
     this.plugin.sourceCache.delete(file.path);
-    const px = out.ext === 'png' ? ` at ${out.scale}× (${Math.round(out.width * out.scale)}×${Math.round(out.height * out.scale)} px, shown ${Math.round(out.width)} px wide)` : '';
-    new Notice(`Updated ${file.name}${px}`);
+    const px = out.ext === 'png' ? T(` at ${out.scale}× (${Math.round(out.width * out.scale)}×${Math.round(out.height * out.scale)} px, shown ${Math.round(out.width)} px wide)`) : '';
+    new Notice(T(`Updated ${file.name}${px}`));
     this.finished = true;
     this.close();
   }
@@ -6965,15 +8396,21 @@ class FigureModal extends Modal {
     if (this.dirty && !this.finished && !this.confirming && this.textarea.value.trim()) {
       this.confirming = true;
       const bar = this.contentEl.createDiv('fs-confirm');
-      bar.createSpan({ text: this.editing ? 'Unsaved changes to this figure.' : 'Close the panel? The figure stays as a draft.' });
-      const keep = bar.createEl('button', { text: 'Keep editing' });
-      const leave = bar.createEl('button', { text: this.editing ? 'Discard' : 'Close', cls: this.editing ? 'mod-warning' : '' });
+      bar.createSpan({ text: T(this.editing ? 'Unsaved changes to this figure.' : 'Close the panel? The figure stays as a draft.') });
+      const keep = bar.createEl('button', { text: T('Keep editing') });
+      const leave = bar.createEl('button', { text: T(this.editing ? 'Discard' : 'Close'), cls: this.editing ? 'mod-warning' : '' });
       const save = bar.createEl('button', { text: this.primary.textContent, cls: 'mod-cta' });
       const done = () => { bar.remove(); this.confirming = false; };
-      keep.onclick = () => { done(); this.textarea.focus(); };
-      leave.onclick = () => { this.finished = !!this.editing; done(); this.dirty = false; super.close(); };
+      this.keepEditing = () => { done(); this.textarea.focus(); };
+      keep.onclick = this.keepEditing;
+      leave.onclick = () => {
+        if (this.editing) this.plugin.keepDraft(this.textarea.value); // discarded by mistake?
+        this.finished = !!this.editing;
+        done();
+        this.dirty = false;
+        super.close();
+      };
       save.onclick = () => { done(); this.primary.click(); };
-      bar.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); keep.click(); } });
       keep.focus();
       return;
     }
@@ -7004,6 +8441,7 @@ const DEFAULT_SETTINGS = {
   insertWidth: true,
   listFill: 'light',
   draft: '',
+  drafts: [],
   helpLanguage: 'auto',
 };
 
@@ -7012,11 +8450,11 @@ class FigureSuitePlugin extends Plugin {
     await this.loadSettings();
     this.sourceCache = new Map(); // path → { mtime, has }
 
-    this.addRibbonIcon('shapes', 'New figure', () => this.openNew());
-    this.addCommand({ id: 'new-figure', name: 'New figure', callback: () => this.openNew() });
+    this.addRibbonIcon('shapes', T('New figure'), () => this.openNew());
+    this.addCommand({ id: 'new-figure', name: T('New figure'), callback: () => this.openNew() });
     this.addCommand({
       id: 'edit-figure-at-cursor',
-      name: 'Edit figure at cursor',
+      name: T('Edit figure at cursor'),
       editorCheckCallback: (checking, editor, view) => {
         const hit = this.embedAtCursor(editor, view.file);
         if (checking) return !!hit;
@@ -7034,29 +8472,29 @@ class FigureSuitePlugin extends Plugin {
     };
     this.addCommand({
       id: 'copy-figure-as-png',
-      name: 'Copy figure at cursor as PNG',
+      name: T('Copy figure at cursor as PNG'),
       editorCheckCallback: (checking, editor, view) => svgAtCursor(checking, editor, view, (f) => this.copyAsPng(f)),
     });
     this.addCommand({
       id: 'save-figure-as-png',
-      name: 'Save PNG copy of figure at cursor',
+      name: T('Save PNG copy of figure at cursor'),
       editorCheckCallback: (checking, editor, view) => svgAtCursor(checking, editor, view, (f) => this.savePngCopy(f)),
     });
 
     this.registerEvent(this.app.workspace.on('editor-menu', (menu, editor, view) => {
       const hit = this.embedAtCursor(editor, view.file);
       if (hit) {
-        menu.addItem((item) => item.setTitle('Edit figure').setIcon('shapes').onClick(() => this.openEdit(hit.file)));
-        if (hit.file.extension === 'svg') menu.addItem((item) => item.setTitle('Copy figure as PNG').setIcon('copy').onClick(() => this.copyAsPng(hit.file)));
-      } else menu.addItem((item) => item.setTitle('Insert figure…').setIcon('shapes').onClick(() => this.openNew()));
+        menu.addItem((item) => item.setTitle(T('Edit figure')).setIcon('shapes').onClick(() => this.openEdit(hit.file)));
+        if (hit.file.extension === 'svg') menu.addItem((item) => item.setTitle(T('Copy figure as PNG')).setIcon('copy').onClick(() => this.copyAsPng(hit.file)));
+      } else menu.addItem((item) => item.setTitle(T('Insert figure…')).setIcon('shapes').onClick(() => this.openNew()));
     }));
     // also the menu of an image in a note (right-click the picture), the file list, and links
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
       if (!(file instanceof TFile) || !['png', 'svg'].includes(file.extension)) return;
-      menu.addItem((item) => item.setTitle('Edit with Figure Suite').setIcon('shapes').onClick(() => this.openEdit(file)));
+      menu.addItem((item) => item.setTitle(T('Edit with Figure Suite')).setIcon('shapes').onClick(() => this.openEdit(file)));
       if (file.extension !== 'svg') return;
-      menu.addItem((item) => item.setTitle('Copy as PNG').setIcon('copy').onClick(() => this.copyAsPng(file)));
-      menu.addItem((item) => item.setTitle('Save PNG copy').setIcon('image-down').onClick(() => this.savePngCopy(file)));
+      menu.addItem((item) => item.setTitle(T('Copy as PNG')).setIcon('copy').onClick(() => this.copyAsPng(file)));
+      menu.addItem((item) => item.setTitle(T('Save PNG copy')).setIcon('image-down').onClick(() => this.savePngCopy(file)));
     }));
 
     // hover "Edit" button on embedded figures (reading view and live preview)
@@ -7100,6 +8538,7 @@ class FigureSuitePlugin extends Plugin {
       open: async (source) => {
         const target = this.activeTarget();
         if (!(await this.ready())) return false;
+        this.keepDraft(this.settings.draft); // the new figure becomes the draft
         const modal = new FigureModal(this, { source: String(source || ''), target });
         modal.open();
         return {
@@ -7113,6 +8552,8 @@ class FigureSuitePlugin extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const { drafts } = this.settings;
+    this.settings.drafts = (Array.isArray(drafts) ? drafts : []).filter((d) => d && typeof d.text === 'string').slice(0, DRAFT_LIMIT);
   }
 
   /** data.json changed on disk (sync, or edited by hand): pick it up without a reload. */
@@ -7130,10 +8571,10 @@ class FigureSuitePlugin extends Plugin {
     try {
       const out = await this.pngOf(file);
       await copyPng(out.bytes);
-      new Notice(`Copied ${file.name} as PNG (${out.scale}×)`);
+      new Notice(T(`Copied ${file.name} as PNG (${out.scale}×)`));
     } catch (err) {
       console.error(err);
-      new Notice(`Could not copy ${file.name} as PNG: ${err.message || err}`);
+      new Notice(T(`Could not copy ${file.name} as PNG: ${err.message || err}`));
     }
   }
 
@@ -7145,10 +8586,10 @@ class FigureSuitePlugin extends Plugin {
       let path = `${dir}${file.basename}.png`;
       for (let i = 1; this.app.vault.getAbstractFileByPath(path); i++) path = `${dir}${file.basename} ${i}.png`;
       const saved = await this.app.vault.createBinary(path, out.bytes.buffer.slice(out.bytes.byteOffset, out.bytes.byteOffset + out.bytes.byteLength));
-      new Notice(`Saved ${saved.path} (${out.scale}×)`);
+      new Notice(T(`Saved ${saved.path} (${out.scale}×)`));
     } catch (err) {
       console.error(err);
-      new Notice(`Could not save a PNG copy of ${file.name}: ${err.message || err}`);
+      new Notice(T(`Could not save a PNG copy of ${file.name}: ${err.message || err}`));
     }
   }
 
@@ -7156,8 +8597,25 @@ class FigureSuitePlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
+  /** Put a figure that is about to be replaced among the earlier drafts. */
+  keepDraft(text) {
+    this.settings.drafts = withDraft(this.settings.drafts, text, Date.now());
+    this.saveSoon();
+  }
+
+  /** This figure is in a file now: no need to keep it as a draft. */
+  dropDraft(text) {
+    const clean = text.trimEnd();
+    this.settings.drafts = this.settings.drafts.filter((d) => d.text !== clean);
+    this.saveSoon();
+  }
+
   saveDraft(text) {
     this.settings.draft = text;
+    this.saveSoon();
+  }
+
+  saveSoon() {
     window.clearTimeout(this.draftTimer);
     this.draftTimer = window.setTimeout(() => { this.draftTimer = null; this.saveSettings(); }, 500);
   }
@@ -7219,7 +8677,7 @@ class FigureSuitePlugin extends Plugin {
     const target = this.activeTarget();
     const source = await this.readSource(file);
     if (source == null) {
-      new Notice(`${file.name} was not made with Figure Suite (no embedded source).`);
+      new Notice(T(`${file.name} was not made with Figure Suite (no embedded source).`));
       return;
     }
     if (!(await this.ready())) return;
@@ -7234,7 +8692,7 @@ class FigureSuitePlugin extends Plugin {
       return true;
     } catch (err) {
       console.error(err);
-      new Notice(`Figure Suite: could not load its fonts (${err.message || err})`);
+      new Notice(T(`Figure Suite: could not load its fonts (${err.message || err})`));
       return false;
     }
   }
@@ -7349,11 +8807,11 @@ class FigureSuitePlugin extends Plugin {
       const actions = embed.querySelector(':scope > .embed-actions');
       let btn;
       if (actions) {
-        btn = createDiv({ cls: 'embed-action fs-edit-action', attr: { 'aria-label': 'Edit figure' } });
+        btn = createDiv({ cls: 'embed-action fs-edit-action', attr: { 'aria-label': T('Edit figure') } });
         setIcon(btn, 'pencil');
         actions.prepend(btn);
       } else {
-        btn = embed.createEl('button', { cls: 'fs-edit-btn', text: 'Edit', attr: { 'aria-label': 'Edit figure' } });
+        btn = embed.createEl('button', { cls: 'fs-edit-btn', text: T('Edit'), attr: { 'aria-label': T('Edit figure') } });
         embed.addClass('fs-has-edit');
       }
       btn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
@@ -7381,31 +8839,39 @@ class FigureSettingTab extends PluginSettingTab {
     const s = this.plugin.settings;
     const save = () => this.plugin.saveSettings();
     containerEl.empty();
-    new Setting(containerEl).setName('Export').setHeading();
-    new Setting(containerEl).setName('Default format').setDesc('Format for new figures. SVG stays sharp at any zoom and in PDF export; PNG works everywhere (Pandoc, Word, chat apps). An SVG figure can still be copied or saved as PNG from its right-click menu.')
+    new Setting(containerEl).setName(T('Export')).setHeading();
+    new Setting(containerEl).setName(T('Default format')).setDesc(T('Format for new figures. SVG stays sharp at any zoom and in PDF export; PNG works everywhere (Pandoc, Word, chat apps). An SVG figure can still be copied or saved as PNG from its right-click menu.'))
       .addDropdown((d) => d.addOptions({ png: 'PNG', svg: 'SVG' }).setValue(s.format).onChange((v) => { s.format = v; save(); }));
-    new Setting(containerEl).setName('PNG resolution').setDesc('Pixel density of PNG exports, including “Copy as PNG” of SVG figures. Inserted links get the 1× width so the figure keeps its size in the note.')
+    new Setting(containerEl).setName(T('PNG resolution')).setDesc(T('Pixel density of PNG exports, including “Copy as PNG” of SVG figures. Inserted links get the 1× width so the figure keeps its size in the note.'))
       .addDropdown((d) => d.addOptions({ 1: '1×', 2: '2×', 3: '3×', 4: '4×' }).setValue(String(s.pngScale)).onChange((v) => { s.pngScale = Number(v); save(); }));
-    new Setting(containerEl).setName('Appearance').setHeading();
-    new Setting(containerEl).setName('Background').setDesc('White reads well in dark themes too; transparent blends into light notes.')
-      .addDropdown((d) => d.addOptions({ white: 'White', transparent: 'Transparent' }).setValue(s.background).onChange((v) => { s.background = v; save(); }));
-    new Setting(containerEl).setName('Font size').setDesc('Label size in px (a figure can override it with `figure size=…`).')
+    new Setting(containerEl).setName(T('Appearance')).setHeading();
+    new Setting(containerEl).setName(T('Background')).setDesc(T('White reads well in dark themes too; transparent blends into light notes.'))
+      .addDropdown((d) => d.addOptions({ white: T('White'), transparent: T('Transparent') }).setValue(s.background).onChange((v) => { s.background = v; save(); }));
+    new Setting(containerEl).setName(T('Font size')).setDesc(T('Label size in px (a figure can override it with `figure size=…`).'))
       .addText((t) => t.setValue(String(s.fontSize)).onChange((v) => {
         const n = Number(v);
         t.inputEl.toggleClass('fs-invalid', !(n >= 6 && n <= 60));
         if (n >= 6 && n <= 60) { s.fontSize = n; save(); }
       }));
-    new Setting(containerEl).setName('Linked-list fill').setDesc('Default fill of list / chain records (CLRS uses light gray).')
-      .addDropdown((d) => d.addOptions({ light: 'Light gray', white: 'White', shade: 'Gray' }).setValue(s.listFill).onChange((v) => { s.listFill = v; save(); }));
-    new Setting(containerEl).setName('Files and links').setHeading();
-    new Setting(containerEl).setName('File name prefix').addText((t) => t.setValue(s.prefix).onChange((v) => { s.prefix = v.trim() || 'figure'; save(); }));
-    new Setting(containerEl).setName('Embed source in images').setDesc('Store the figure source inside the PNG / SVG so it can be reopened with “Edit figure”.')
+    new Setting(containerEl).setName(T('Linked-list fill')).setDesc(T('Default fill of list / chain records (CLRS uses light gray).'))
+      .addDropdown((d) => d.addOptions({ light: T('Light gray'), white: T('White'), shade: T('Gray') }).setValue(s.listFill).onChange((v) => { s.listFill = v; save(); }));
+    new Setting(containerEl).setName(T('Files and links')).setHeading();
+    new Setting(containerEl).setName(T('File name prefix')).addText((t) => t.setValue(s.prefix).onChange((v) => { s.prefix = v.trim() || 'figure'; save(); }));
+    new Setting(containerEl).setName(T('Embed source in images')).setDesc(T('Store the figure source inside the PNG / SVG so it can be reopened with “Edit figure”.'))
       .addToggle((t) => t.setValue(s.embedSource).onChange((v) => { s.embedSource = v; save(); }));
-    new Setting(containerEl).setName('Insert width in links').setDesc('Add |width to inserted PNG links so high-resolution images display at their natural size.')
+    new Setting(containerEl).setName(T('Insert width in links')).setDesc(T('Add |width to inserted PNG links so high-resolution images display at their natural size.'))
       .addToggle((t) => t.setValue(s.insertWidth).onChange((v) => { s.insertWidth = v; save(); }));
-    new Setting(containerEl).setName('Panel').setHeading();
-    new Setting(containerEl).setName('Syntax reference language').setDesc('Language of the built-in syntax reference. Auto follows Obsidian’s language.')
-      .addDropdown((d) => d.addOptions({ auto: 'Auto', en: 'English', zh: '中文' }).setValue(s.helpLanguage || 'auto').onChange((v) => { s.helpLanguage = v; save(); }));
+    new Setting(containerEl).setName(T('Panel')).setHeading();
+    new Setting(containerEl).setName(T('Syntax reference language')).setDesc(T('Language of the built-in syntax reference. Auto follows Obsidian’s language.'))
+      .addDropdown((d) => d.addOptions({ auto: T('Auto'), en: 'English', zh: '中文' }).setValue(s.helpLanguage || 'auto').onChange((v) => { s.helpLanguage = v; save(); }));
+    const drafts = new Setting(containerEl).setName(T('Earlier drafts'));
+    const showDrafts = () => drafts.setDesc(T(`The last ${DRAFT_LIMIT} figures that were replaced before they were saved, under the history button of the panel. Kept now: ${s.drafts.length}.`));
+    showDrafts();
+    drafts.addButton((b) => b.setButtonText(T('Delete all')).onClick(async () => {
+      s.drafts = [];
+      await save();
+      showDrafts();
+    }));
   }
 }
 

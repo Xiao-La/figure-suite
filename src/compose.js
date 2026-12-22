@@ -36,7 +36,8 @@ function backgroundOf(name) {
 
 /**
  * Render figure source. Returns { svg, width, height, errors, hits, empty }.
- * `hits` lists draggable graph nodes in SVG pixel coordinates.
+ * `hits` lists draggable graph nodes, `picks` everything that can be clicked (see
+ * edit.js), both in SVG pixel coordinates.
  */
 function renderFigure(source, settings = {}, { embedSource = false } = {}) {
   const conf = { ...DEFAULT_RENDER, ...settings };
@@ -68,6 +69,15 @@ function renderFigure(source, settings = {}, { embedSource = false } = {}) {
   };
   const svg = new SVG();
   const hits = [];
+  const picks = [];
+  /** Draw a block; its picks get its index, and the block itself is a pick under them. */
+  const drawItem = (it, x, y) => {
+    const own = [];
+    it.box.draw(svg, x, y, { hits, picks: own });
+    const { index, kind, line } = it.block;
+    picks.push({ type: 'block', line, block: index, kind, dx: x, dy: y, cx: it.box.w / 2, cy: it.box.h / 2, hw: it.box.w / 2, hh: it.box.h / 2 });
+    own.forEach((p) => picks.push({ ...p, block: index, kind }));
+  };
 
   // lay out every block
   const panels = fig.panels.map((p) => {
@@ -191,13 +201,13 @@ function renderFigure(source, settings = {}, { embedSource = false } = {}) {
     if (pn.dir === 'col') {
       let yy = top;
       for (const it of pn.items) {
-        it.box.draw(svg, x + (pw - it.box.w) / 2, yy, hits);
+        drawItem(it, x + (pw - it.box.w) / 2, yy);
         yy += it.box.h + pn.gap;
       }
     } else {
       let xx = x + (pw - pn.w) / 2;
       for (const it of pn.items) {
-        it.box.draw(svg, xx, top + (pn.h - it.box.h) / 2, hits);
+        drawItem(it, xx, top + (pn.h - it.box.h) / 2);
         xx += it.box.w + pn.gap;
       }
     }
@@ -223,5 +233,8 @@ function renderFigure(source, settings = {}, { embedSource = false } = {}) {
   const offY = pad - minY;
   const out = svg.toString({ width: W, height: H, background: bg, padding: [offX, offY], source: embedSource ? source : null });
   hits.forEach((h) => { h.x += offX; h.y += offY; h.ox += offX; h.oy += offY; });
-  return { svg: out, width: W, height: H, errors: errors.sort((a, b) => a.line - b.line), hits, empty: !fig.blocks.length };
+  const placedPicks = picks.map(({ dx, dy, cx, cy, path, ...p }) => (path
+    ? { ...p, path: path.map(([x, y]) => [x + dx + offX, y + dy + offY]) }
+    : { ...p, cx: cx + dx + offX, cy: cy + dy + offY }));
+  return { svg: out, width: W, height: H, errors: errors.sort((a, b) => a.line - b.line), hits, picks: placedPicks, empty: !fig.blocks.length };
 }

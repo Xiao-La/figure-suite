@@ -964,7 +964,11 @@ function layoutGraph(block, ctx, errors) {
       tags.push({ text, m, size, spots: [at(sx, sy), ...round, ...beyond], note: true });
     }
   });
-  placeTags(tags, tracks, N, size).forEach(({ e, text, size: s, at }) => rec.label(text || e.label, at[0], at[1], s));
+  tracks.forEach(({ e, pts }) => rec.pick({ type: 'edge', line: e.line, path: pts }));
+  placeTags(tags, tracks, N, size).forEach(({ e, text, m, size: s, at }) => {
+    rec.label(text || e.label, at[0], at[1], s);
+    if (e) rec.pick({ type: 'edge', line: e.line, cx: at[0], cy: at[1], hw: m.w / 2 + 2, hh: m.h / 2 + 2 });
+  });
 
   rec.ops.splice(bandAt, 0, ...bands.ops);
   curves.forEach((c) => drawCurve(rec, c, N, unit, size, lw));
@@ -1007,6 +1011,7 @@ function layoutGraph(block, ctx, errors) {
     }
     if (nd.flags.has('start')) rec.connector(x - nd.hw - size * 2.2, y, x - nd.hw, y, { end: true, width: lw });
     rec.hits.push({ kind: 'gnode', block: block.index, id, x, y, r: Math.max(nd.hw, nd.hh, 6), unit, ux: nd.ux, uy: nd.uy, line: nd.line });
+    rec.pick({ type: 'gnode', line: nd.line || nd.refLine, declared: !!nd.line, bare: nd.shape === 'none', name: id, round: nd.shape !== 'box' && nd.shape !== 'none', cx: x, cy: y, hw: Math.max(nd.hw, 6), hh: Math.max(nd.hh, 6) });
     rec.anchor(id, { kind: nd.shape === 'box' || nd.shape === 'none' ? 'rect' : 'ellipse', cx: x, cy: y, hw: Math.max(nd.hw, 3), hh: Math.max(nd.hh, 3) });
   }
   const res = rec.done(2);

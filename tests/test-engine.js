@@ -205,7 +205,7 @@ const L = (src) => {
   const labels = [];
   const orig = svg.label.bind(svg);
   svg.label = (text, x, y, ...rest) => { labels.push({ text, x, y }); return orig(text, x, y, ...rest); };
-  box.draw(svg, 0, 0, []);
+  box.draw(svg, 0, 0, null);
   // back to layout coordinates (the ones anchors use)
   const [sx, sy] = box.shift || [0, 0];
   for (const l of labels) { l.x -= sx; l.y -= sy; }
@@ -600,6 +600,137 @@ for (const src of ['array\n  1@constructor 2\n  shade: 1 constructor', 'graph\n 
   check('widths follow the figure', re('![[a (1).png\\|300]] ![[a (1).png|300]] ![x|300](a%20(1).png) ![x|300](<a (1).png>)')
     === '![[a (1).png\\|360]] ![[a (1).png|360]] ![x|360](a%20(1).png) ![x|360](<a (1).png>)');
   check('widths of the user stay', re('![[a (1).png|200]] ![[b.png|300]]') === '![[a (1).png|200]] ![[b.png|300]]');
+}
+
+// completion
+{
+  const { completionsAt } = api;
+  /** `|` marks the caret. */
+  const at = (text, opts) => { const c = text.indexOf('|'); return completionsAt(text.slice(0, c) + text.slice(c + 1), c, opts); };
+  const labels = (text, opts) => { const r = at(text, opts); return r ? r.items.map((i) => i.label).join(' ') : null; };
+  check('complete: block kinds', labels('t|') === 'table tree timeline text' && at('t|').sure, labels('t|'));
+  check('complete: nothing for an empty word', at('|') === null && at('array |') === null && at('tree\n  |') === null);
+  check('complete: asked for', labels('|', { explicit: true }).includes('figure') && labels('array A |', { explicit: true }).includes('index='));
+  check('complete: options and flags', labels('table T in|') === 'index' && labels('array A st|') === 'start=');
+  check('complete: used options are left out', at('array A start=0 st|') === null);
+  check('complete: values', labels('array A index=b|') === 'below' && labels('array A index=|').startsWith('above below none') && at('array A index=|').sure);
+  check('complete: colours', labels('array A fill=light|') === 'light lightblue lightgreen' && labels('tree\n  5@re|') === 'red' && labels('graph\n  a -> b color=pu|') === 'purple');
+  check('complete: directives', labels('array A\n  1 2\n  sh|') === 'shade:' && at('array A\n  1 2\n  sh|').sure === false);
+  check('complete: one letter is a label', at('tree\n  s|') === null && at('graph\n  a|') === null);
+  check('complete: directive colours', labels('array A\n  shade: 2 bl|') === 'black blue' && labels('array A\n  ptr: i=2 be|') === 'below');
+  check('complete: tree words', labels('tree\n  5 da|') === 'dashed dark' && labels('tree\n  5 e|') === 'ellipse edge= ecolor=');
+  check('complete: graph edges and nodes', labels('graph\n  a -> b wa|') === 'wavy' && labels('graph\n  a st|') === 'start stroke=' && at('graph\n  a -> wa|') === null);
+  check('complete: link', labels('link A[1] -> B[2] route=|') === 'hv vh' && at('link A[1] -> da|') === null);
+  check('complete: not in comments, quotes or words', at('// ta|') === null && at('tree\n  "da|') === null && at('text "a da|') === null && at('ta|ble') === null && at('array A // st|') === null);
+  check('complete: finished words', at('array|') === null && at('array A vertical|') === null);
+  check('complete: range', (() => { const r = at('array A index=b| '); return r.from === 14 && r.to === 15; })());
+  check('complete: Chinese notes', at('tab|', { lang: 'zh' }).items[0].note.includes('表格'));
+  // every word has a note in both languages
+  const none = [];
+  const need = (kind, w) => { if (!api.COMPLETE_NOTES[`${kind}.${w}`] && !api.COMPLETE_NOTES[`.${w}`]) none.push(`${kind}.${w}`); };
+  api.BLOCK_KINDS.concat('link', 'panel', 'figure').forEach((k) => need('block', k));
+  for (const [k, list] of Object.entries(api.KNOWN_OPTS)) list.forEach((w) => need(k, w));
+  for (const [k, list] of Object.entries(api.HEADER_FLAGS)) list.forEach((w) => need(k, w));
+  for (const [k, list] of Object.entries(api.OPT_VALUES)) list.forEach((w) => need(k.split('.')[0], w));
+  for (const [k, b] of Object.entries(api.BODY_WORDS)) [...b.flags, ...b.opts].forEach((w) => need(k.split(' ')[0], w));
+  for (const [k, list] of Object.entries(api.DIRECTIVES)) list.forEach((w) => { if (!api.COMPLETE_NOTES[`${k}:${w}`]) none.push(`${k}:${w}`); });
+  check('complete: every word has a note', !none.length, none.join(' '));
+  check('complete: notes in two languages', Object.values(api.COMPLETE_NOTES).every((n) => n.length === 2 && n[0] && n[1]));
+}
+
+// clicking a shape: label and colour
+{
+  const { readPick, editPick, pickAt } = api;
+  const picksOf = (src) => R(src).picks;
+  const nth = (src, type, n = 0) => picksOf(src).filter((p) => p.type === type)[n];
+  const edit = (src, type, n, change) => editPick(src, nth(src, type, n), change);
+  const eq = (name, got, want) => check(`pick: ${name}`, got === want, JSON.stringify(got));
+  eq('cell label', edit('array A\n  5 2@red 4', 'cell', 1, { text: '7' }), 'array A\n  5 7@red 4');
+  eq('cell with spaces', edit('array A\n  5 2@red 4', 'cell', 1, { text: 'n - 1' }), 'array A\n  5 "n - 1"@red 4');
+  eq('quoted cell', edit('array A\n  "a b" 4 // n', 'cell', 0, { text: 'c d' }), 'array A\n  "c d" 4 // n');
+  eq('empty cell', edit('table\n  1 2', 'cell', 0, { text: '' }), 'table\n  _ 2');
+  eq('cell colour', edit('table\n  1 2\n  3 4', 'cell', 3, { color: 'blue' }), 'table\n  1 2\n  3 4@blue');
+  eq('cell colour off', edit('list L\n  1 2@red', 'cell', 1, { color: null }), 'list L\n  1 2');
+  eq('chains', edit('chains T\n  0: a b\n  1: c', 'cell', 1, { color: 'red' }), 'chains T\n  0: a b@red\n  1: c');
+  eq('values:', edit('array\n  values: 1 2', 'cell', 1, { text: '9' }), 'array\n  values: 1 9');
+  eq('tree label', edit('tree\n  5 red\n    x_1', 'node', 1, { text: 'y' }), 'tree\n  5 red\n    y');
+  eq('tree colour word', edit('tree\n  5 red', 'node', 0, { color: 'blue' }), 'tree\n  5 blue');
+  eq('tree colour', edit('tree\n  5 right=3', 'node', 0, { color: 'blue' }), 'tree\n  5@blue right=3');
+  eq('tree: out of shade:', edit('tree\n  5\n    3\n  shade: 3 5 gray', 'node', 1, { color: 'blue' }), 'tree\n  5\n    3@blue\n  shade: 5 gray');
+  eq('tree: last of shade:', edit('tree\n  5\n  shade: 5', 'node', 0, { color: null }), 'tree\n  5');
+  eq('B-tree node', edit('tree\n  [G M]\n    [A B]', 'node', 0, { text: 'G P' }), 'tree\n  [G P]\n    [A B]');
+  eq('graph node only in edges: colour', edit('graph\n  a -> b', 'gnode', 1, { color: 'red' }), 'graph\n  a -> b@red');
+  eq('graph node only in edges: label', edit('graph\n  a -> b', 'gnode', 0, { text: 'x y' }), 'graph\n  a -> b\n  a "x y"');
+  eq('graph node: @', edit('graph\n  a@red->b', 'gnode', 0, { color: 'blue' }), 'graph\n  a@blue->b');
+  eq('graph node line', edit('graph\n  a (0,1) "foo" gray\n  a -> b', 'gnode', 0, { text: 'bar' }), 'graph\n  a (0,1) bar gray\n  a -> b');
+  eq('graph label like a word', edit('graph\n  a (0,1)\n  a -> b', 'gnode', 0, { text: 'box' }), 'graph\n  a "box" (0,1)\n  a -> b');
+  eq('graph: out of shade:', edit('graph\n  shade: b\n  a -> b', 'gnode', 1, { color: 'red' }), 'graph\n  a -> b@red');
+  eq('edge weight', edit('graph\n  a->b 10 red', 'edge', 0, { text: '12' }), 'graph\n  a->b 12 red');
+  eq('edge without weight', edit('graph\n  a->b red', 'edge', 0, { text: '3' }), 'graph\n  a->b 3 red');
+  eq('edge weight off', edit('graph\n  a -> b 10 red', 'edge', 0, { text: '' }), 'graph\n  a -> b red');
+  eq('edge colour', edit('graph\n  a -- b 10 // w', 'edge', 0, { color: 'red' }), 'graph\n  a -- b 10 red // w');
+  eq('message', edit('seq\n  A -> B "x y"', 'message', 0, { text: 'ACK' }), 'seq\n  A -> B ACK');
+  eq('interval', edit('timeline\n  a 2..5 "x" blue', 'interval', 0, { color: 'red' }), 'timeline\n  a 2..5 "x" red');
+  eq('set', edit('sets\n  A\n  B', 'set', 0, { text: 'Foo' }), 'sets\n  A "Foo"\n  B');
+  eq('text', edit('text hello big world bold', 'text', 0, { text: 'bye' }), 'text bye bold');
+  eq('text colour', edit('text "a"', 'text', 0, { color: 'red' }), 'text "a" color=red');
+  eq('quotes inside a label', edit('text "a"', 'text', 0, { text: 'say "x" now' }), 'text "say \\text{x} now"');
+  eq('comment signs', edit('array\n  1 2', 'cell', 0, { text: '//' }), 'array\n  "//" 2');
+  eq('directive look-alike', edit('array\n  1 2', 'cell', 0, { text: 'shade:' }), 'array\n  "shade:" 2');
+  eq('open bracket', edit('array\n  1 2', 'cell', 0, { text: '(' }), 'array\n  "(" 2');
+  const at = (src, type, n) => { const r = readPick(src, nth(src, type, n)); return `${src.slice(r.from, r.to)}|${r.text}|${r.color}`; };
+  eq('read cell', at('array A\n\n  5 "n - 1"@red', 'cell', 1), 'n - 1|n - 1|red');
+  eq('read edge', at('graph\n  a -> b "x y"', 'edge', 0), 'x y|x y|null');
+  eq('read node', at('graph\n  a -> b', 'gnode', 1), 'b|b|null');
+  eq('read block', at('array A // c\n  1', 'block', 0), 'array A|undefined|undefined');
+  // hit testing: the centre of a cell is the cell, its block elsewhere
+  const src = 'array A\n  1 2 3';
+  const ps = picksOf(src);
+  const c = ps.filter((p) => p.type === 'cell')[1];
+  check('pick: at a point', pickAt(ps, c.cx, c.cy) === c && pickAt(ps, c.cx, c.cy - c.hh - 6).type === 'block' && pickAt(ps, -50, -50) === null);
+
+  // every shape of every template and example: edits read back, and add no problems
+  const bad = [];
+  let count = 0;
+  const sources = [...api.templates.map((t) => t.source), ...api.help.flatMap((h) => h.items.filter((i) => i.ex).map((i) => i.ex))];
+  for (const s0 of sources) {
+    const base = R(s0);
+    const seen = new Map();
+    for (const p of base.picks) {
+      const k = `${p.block} ${p.type}`;
+      const n = seen.get(k) || 0;
+      seen.set(k, n + 1);
+      const now = readPick(s0, p);
+      if (!now) { bad.push(`${k}: nothing at line ${p.line}`); continue; }
+      const again = (next) => R(next).picks.filter((q) => q.block === p.block && q.type === p.type)[n];
+      for (const change of [{ text: 'q 9' }, { color: 'purple' }, { color: null }]) {
+        const key = Object.keys(change)[0];
+        if (now[key] === undefined) continue;
+        count++;
+        const next = editPick(s0, p, change);
+        const res = R(next);
+        const q = again(next);
+        const got = q && readPick(next, q)[key];
+        const keys = /^\[/.test(s0.split('\n')[p.line - 1].trim());
+        if (got !== change[key] && !keys) bad.push(`${p.type} ${JSON.stringify(change)} → ${JSON.stringify(got)}: ${next.split('\n')[(q || p).line - 1]}`);
+        if (change.color && !res.svg.includes(p.type === 'edge' || p.type === 'message' || p.type === 'text' ? '#7b55a8' : api.colorOf('purple').fill)) bad.push(`${p.type} purple is not drawn: ${next.split('\n')[p.line - 1]}`);
+        // renaming may leave a shade: line pointing at the old label
+        const fresh = res.errors.filter((e) => !base.errors.some((b) => b.msg === e.msg) && !(change.text && /no node labelled|unknown block|not found|link/i.test(e.msg)));
+        if (fresh.length) bad.push(`${p.type} ${JSON.stringify(change)}: ${fresh[0].msg}`);
+      }
+    }
+  }
+  check(`pick: all shapes of all examples (${count} edits)`, count > 1000 && !bad.length, `${bad.length}\n${[...new Set(bad)].slice(0, 14).join('\n')}`);
+}
+
+// earlier drafts
+{
+  const { withDraft } = api;
+  let d = withDraft([], 'a\n', 1);
+  d = withDraft(withDraft(d, 'b', 2), '  \n', 3);
+  check('drafts: newest first, blanks ignored', d.map((x) => x.text).join() === 'b,a');
+  check('drafts: nothing twice', withDraft(d, 'a', 4).map((x) => `${x.text}${x.time}`).join() === 'a4,b2');
+  check('drafts: limit', withDraft(d, 'c', 5, 2).map((x) => x.text).join() === 'c,b' && d.length === 2);
 }
 
 finish();

@@ -220,6 +220,7 @@ function layoutSets(block, ctx, errors) {
     for (const q of shapes) svg.push(ell(q, dx, dy, `fill="none" stroke="#000" stroke-width="${n2(lw)}"`));
   }, bx1, by1, bx2, by2);
   if (universe) rec.labelAt(uLabel, bx1 + size * 0.4, by1 + size * 0.75, size, 'l');
+  for (const q of shapes) rec.pick({ type: 'set', line: q.line, round: true, cx: q.cx, cy: q.cy, hw: q.hw, hh: q.hh });
   for (const q of shapes) rec.anchor(q.id, { kind: 'ellipse', cx: q.cx, cy: q.cy, hw: q.hw, hh: q.hh });
 
   // set labels

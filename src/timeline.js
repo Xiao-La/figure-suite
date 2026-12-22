@@ -87,6 +87,7 @@ function layoutTimeline(block, ctx, errors) {
       const k = size * 0.32;
       const col = fillFor(s.color || 'black', ctx, 'array');
       rec.raw((svg, dx, dy) => svg.push(`<path d="M${n2(x + dx)} ${n2(y + h / 2 - k + dy)}L${n2(x + k + dx)} ${n2(y + h / 2 + dy)}L${n2(x + dx)} ${n2(y + h / 2 + k + dy)}L${n2(x - k + dx)} ${n2(y + h / 2 + dy)}Z" fill="${col.fill}" stroke="#000" stroke-width="${n2(lw)}"/>`), x - k, y + h / 2 - k, x + k, y + h / 2 + k);
+      rec.pick({ type: 'interval', line: s.line, cx: x, cy: y + h / 2, hw: k + 3, hh: k + 3 });
       if (s.text) rec.labelAt(s.text, x + k + size * 0.25, y + h / 2, size, 'l');
       if (!rec.anchors.has(s.row.name)) rec.anchor(s.row.name, { kind: 'rect', cx: x, cy: y + h / 2, hw: k, hh: k });
       continue;
@@ -97,6 +98,7 @@ function layoutTimeline(block, ctx, errors) {
     const col = fillFor(s.color || o.fill || (gantt ? 'white' : 'light'), ctx, 'array');
     rec.rect(X(a), y, (b - a) * unit, h, col.fill, { width: lw });
     rec.anchor(s.row.name, { kind: 'rect', cx: (X(a) + X(b)) / 2, cy: y + h / 2, hw: ((b - a) * unit) / 2, hh: h / 2 });
+    rec.pick({ type: 'interval', line: s.line, cx: (X(a) + X(b)) / 2, cy: y + h / 2, hw: ((b - a) * unit) / 2, hh: h / 2 });
     const text = s.text ?? (gantt ? s.row.name : null);
     if (text) {
       const m = labelSize(text, size);

@@ -220,6 +220,7 @@ function layoutTree(block, ctx, errors) {
     drawTreeNode(rec, n, ctx, keyW, R, o);
     const round = n.shape === 'circle' || n.shape === 'ellipse';
     rec.anchor(n.label, { kind: round ? 'ellipse' : 'rect', cx: n.x, cy: n.y + (n.bot - n.top) / 2, hw: n.hw, hh: (n.top + n.bot) / 2 });
+    rec.pick({ type: 'node', line: n.line, tok: 0, name: n.label, round, cx: n.x, cy: n.y + (n.bot - n.top) / 2, hw: Math.max(n.hw, 6), hh: Math.max((n.top + n.bot) / 2, 6) });
     if (n.shape === 'keys') {
       const left = n.x - (n.keys.length * keyW) / 2;
       n.keys.forEach((k, i) => rec.anchor(k, { kind: 'rect', cx: left + (i + 0.5) * keyW, cy: n.y + n.bot / 2, hw: keyW / 2, hh: n.bot / 2 }));

@@ -25,6 +25,7 @@ HEADER = """/*
 const {
   Plugin,
   Modal,
+  Scope,
   FuzzySuggestModal,
   Notice,
   MarkdownView,
@@ -39,8 +40,9 @@ const {
 """
 
 ORDER = [
-    "fontdata.js", "font.js", "mathtext.js", "svg.js", "parse.js", "blocks.js", "tree.js",
-    "graph.js", "links.js", "plot.js", "seq.js", "timeline.js", "sets.js", "compose.js", "edit.js", "templates.js", "help.js", "export.js", "panel.js", "main.js",
+    "i18n.js", "zh.js", "fontdata.js", "font.js", "mathtext.js", "svg.js", "parse.js", "blocks.js", "tree.js",
+    "graph.js", "links.js", "plot.js", "seq.js", "timeline.js", "sets.js", "compose.js", "edit.js", "templates.js", "help.js", "export.js",
+    "complete.js", "suggest.js", "panel.js", "main.js",
 ]
 
 

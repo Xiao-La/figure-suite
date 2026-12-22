@@ -7,10 +7,10 @@ class TemplatePicker extends FuzzySuggestModal {
     super(app);
     this.onPick = onPick;
     this.append = false;
-    this.setPlaceholder('Pick a template…');
+    this.setPlaceholder(T('Pick a template…'));
     this.setInstructions([
-      { command: '↵', purpose: 'replace the source (undo with Mod+Z)' },
-      { command: 'shift ↵', purpose: 'append as another block' },
+      { command: '↵', purpose: T('replace the source (undo with Mod+Z)') },
+      { command: 'shift ↵', purpose: T('append as another block') },
     ]);
     this.scope.register(['Shift'], 'Enter', (evt) => {
       this.append = true;
@@ -21,21 +21,38 @@ class TemplatePicker extends FuzzySuggestModal {
 
   getItems() { return TEMPLATES; }
 
-  getItemText(t) { return `${t.group} › ${t.name}`; }
+  getItemText(t) { return `${T(t.group)} › ${T(t.name)}`; }
 
   onChooseItem(t, evt) { this.onPick(t, this.append || !!(evt && evt.shiftKey)); }
 }
 
-/** Obsidian's interface language → 'zh' or 'en' for the syntax reference. */
-function uiLanguage() {
-  let l = '';
-  try {
-    const obs = require('obsidian');
-    if (typeof obs.getLanguage === 'function') l = obs.getLanguage();   // Obsidian 1.8.7+
-    else if (obs.moment) l = obs.moment.locale();                       // older: moment follows the UI language
-  } catch (e) { /* fall back to English */ }
-  return String(l || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+/** The drafts kept from earlier: newest first. */
+class DraftPicker extends FuzzySuggestModal {
+  constructor(app, drafts, onPick) {
+    super(app);
+    this.drafts = drafts;
+    this.onPick = onPick;
+    this.emptyStateText = T('No earlier drafts.');
+    this.setPlaceholder(T('Go back to an earlier draft…'));
+    this.setInstructions([{ command: '↵', purpose: T('replace the source (undo with Mod+Z)') }]);
+  }
+
+  getItems() { return this.drafts; }
+
+  getItemText(d) { return d.text.split('\n').map((l) => l.trim()).filter(Boolean).join(' · ').slice(0, 300); }
+
+  renderSuggestion(match, el) {
+    const d = match.item;
+    el.addClass('fs-draft');
+    el.createDiv({ cls: 'fs-draft-text', text: this.getItemText(d) });
+    el.createDiv({ cls: 'fs-draft-time', text: window.moment(d.time).fromNow() });
+  }
+
+  onChooseItem(d) { this.onPick(d); }
 }
+
+/** Colours offered for a clicked shape; others can be typed in the source. */
+const PICK_COLORS = ['white', 'light', 'shade', 'gray', 'dark', 'black', 'red', 'pink', 'orange', 'yellow', 'green', 'lightgreen', 'blue', 'lightblue', 'purple'].filter((c) => COLORS[c]);
 
 /** Append text with `code` spans to el. */
 function richText(el, text) {
@@ -61,6 +78,30 @@ class FigureModal extends Modal {
     this.result = null;
     this.dirty = false;
     this.finished = false;
+    // Obsidian sees Escape before the page does, and its own handler closes the panel: a
+    // scope of our own lets Escape first close what is open inside.
+    const outer = this.scope;
+    this.scope = new Scope(outer && outer.parent);
+    if (this.scope.setTabFocusContainerEl) this.scope.setTabFocusContainerEl(this.containerEl);
+    this.scope.register([], 'Escape', (event) => {
+      if (event.isComposing) return undefined; // the input method's
+      if (!this.escapeInside()) this.close();
+      return false;
+    });
+  }
+
+  /** Escape: close the innermost thing that is open. False when only the panel is left. */
+  escapeInside() {
+    const { activeElement } = activeDocument;
+    if (this.confirming) this.keepEditing();
+    else if (this.suggest.hit) this.suggest.hide();
+    else if (this.pick) {
+      this.closePick();
+      this.textarea.focus();
+    } else if (this.helpEl.isShown() && this.helpEl.contains(activeElement)) {
+      if (this.helpSearch.value) this.clearHelpSearch(); else this.toggleHelp();
+    } else return false;
+    return true;
   }
 
   get settings() { return this.plugin.settings; }
@@ -69,19 +110,30 @@ class FigureModal extends Modal {
     const { modalEl, contentEl } = this;
     modalEl.addClass('fs-modal');
     contentEl.empty();
-    this.titleEl.setText(this.editing ? `Edit figure — ${this.editing.file.name}` : this.restored ? 'New figure (draft restored)' : 'New figure');
+    this.titleEl.setText(T(this.editing ? `Edit figure — ${this.editing.file.name}` : this.restored ? 'New figure (draft restored)' : 'New figure'));
 
     // toolbar
     const bar = contentEl.createDiv('fs-toolbar');
-    this.button(bar, 'layout-template', 'Templates', () => new TemplatePicker(this.app, (t, append) => this.insertTemplate(t, append)).open());
-    this.button(bar, 'file-plus', 'New (clear)', () => this.setSource('', true));
-    this.helpBtn = this.button(bar, 'circle-help', 'Syntax help', () => this.toggleHelp());
+    this.button(bar, 'layout-template', T('Templates'), () => new TemplatePicker(this.app, (t, append) => this.insertTemplate(t, append)).open());
+    this.button(bar, 'file-plus', T('New (clear)'), () => {
+      this.plugin.keepDraft(this.textarea.value);
+      this.setSource('', true);
+    });
+    this.button(bar, 'history', T('Earlier drafts'), () => {
+      // the text on screen is not an earlier one
+      const drafts = this.settings.drafts.filter((d) => d.text !== this.textarea.value);
+      new DraftPicker(this.app, drafts, (d) => {
+        this.plugin.keepDraft(this.textarea.value);
+        this.replaceAll(d.text);
+      }).open();
+    });
+    this.helpBtn = this.button(bar, 'circle-help', T('Syntax help'), () => this.toggleHelp());
     bar.createDiv('fs-spacer');
-    this.button(bar, 'zoom-out', 'Zoom out', () => this.setZoom(this.zoom / 1.25));
-    this.zoomLabel = bar.createEl('button', { cls: 'fs-zoom-label', text: '100%', attr: { 'aria-label': 'Reset zoom' } });
+    this.button(bar, 'zoom-out', T('Zoom out'), () => this.setZoom(this.zoom / 1.25));
+    this.zoomLabel = bar.createEl('button', { cls: 'fs-zoom-label', text: '100%', attr: { 'aria-label': T('Reset zoom') } });
     this.zoomLabel.onclick = () => this.setZoom(1);
-    this.button(bar, 'zoom-in', 'Zoom in', () => this.setZoom(this.zoom * 1.25));
-    this.button(bar, 'maximize', 'Fit', () => this.fit());
+    this.button(bar, 'zoom-in', T('Zoom in'), () => this.setZoom(this.zoom * 1.25));
+    this.button(bar, 'maximize', T('Fit'), () => this.fit());
 
     // main area
     const main = contentEl.createDiv('fs-main');
@@ -92,7 +144,7 @@ class FigureModal extends Modal {
         spellcheck: 'false',
         autocapitalize: 'off',
         autocomplete: 'off',
-        placeholder: 'Pick a template (first toolbar button), or type e.g.\n\ntree\n  15\n    6\n    18\n\narray A\n  5 2 4 6 1 3\n  shade: 2',
+        placeholder: T('Pick a template (first toolbar button), or type e.g.\n\ntree\n  15\n    6\n    18\n\narray A\n  5 2 4 6 1 3\n  shade: 2'),
       },
     });
     this.errorsEl = left.createDiv('fs-errors');
@@ -129,14 +181,15 @@ class FigureModal extends Modal {
     this.formatSel.onchange = syncFormat;
     syncFormat();
     foot.createDiv('fs-spacer');
-    this.textBtn(foot, 'Copy PNG', () => this.copy('png'));
-    this.textBtn(foot, 'Copy SVG', () => this.copy('svg'));
+    this.textBtn(foot, T('Copy PNG'), () => this.copy('png'));
+    this.textBtn(foot, T('Copy SVG'), () => this.copy('svg'));
     const canInsert = this.editing || (this.target && this.target.editor);
     // without an editor the primary button already saves (and copies the link)
-    if (!this.editing && canInsert) this.textBtn(foot, 'Save file', () => this.save(false));
-    this.primary = this.textBtn(foot, this.editing ? 'Update' : canInsert ? 'Insert' : 'Save & copy link', () => (this.editing ? this.update() : this.save(!!canInsert)), true);
+    if (!this.editing && canInsert) this.textBtn(foot, T('Save file'), () => this.save(false));
+    this.primary = this.textBtn(foot, T(this.editing ? 'Update' : canInsert ? 'Insert' : 'Save & copy link'), () => (this.editing ? this.update() : this.save(!!canInsert)), true);
     this.primary.setAttr('aria-label', 'Mod+Enter');
 
+    this.suggest = new SourceSuggest(this.textarea, () => this.noteLanguage());
     this.wireEditor();
     this.wirePreviewDrag();
     this.textarea.value = this.initial;
@@ -165,7 +218,7 @@ class FigureModal extends Modal {
     b.onclick = async () => {
       if (b.disabled) return;
       b.disabled = true;
-      try { await onClick(); } catch (err) { console.error(err); new Notice(`Figure Suite: ${err.message || err}`); } finally { b.disabled = false; }
+      try { await onClick(); } catch (err) { console.error(err); new Notice(T(`Figure Suite: ${err.message || err}`)); } finally { b.disabled = false; }
     };
     return b;
   }
@@ -181,15 +234,21 @@ class FigureModal extends Modal {
     if (show && !this.helpEl.childElementCount) this.buildHelp();
     this.helpEl.toggle(show);
     this.helpBtn.toggleClass('is-active', show);
-    if (show && this.helpSearch) this.helpSearch.focus();
+    if (!show) this.textarea.focus();
+    else if (this.helpSearch) this.helpSearch.focus();
+  }
+
+  /** Language of the syntax reference and of the completion notes. */
+  noteLanguage() {
+    const pref = this.settings.helpLanguage;
+    return pref === 'en' || pref === 'zh' ? pref : uiLanguage();
   }
 
   /** The syntax reference: section links, search, and examples that can be inserted. */
   buildHelp() {
     const el = this.helpEl;
     el.empty();
-    const pref = this.settings.helpLanguage;
-    const lang = pref === 'en' || pref === 'zh' ? pref : uiLanguage();
+    const lang = this.noteLanguage();
     const t = (o) => o[lang] || o.en;
     const L = lang === 'zh'
       ? { search: '搜索语法…', insert: '插入', none: '没有匹配的内容。', other: 'English', inserted: '已插入到末尾' }
@@ -197,13 +256,13 @@ class FigureModal extends Modal {
 
     const head = el.createDiv('fs-help-head');
     this.helpSearch = head.createEl('input', { type: 'search', cls: 'fs-help-search', attr: { placeholder: L.search, spellcheck: 'false' } });
-    const langBtn = head.createEl('button', { text: L.other, cls: 'fs-help-lang', attr: { 'aria-label': 'Language of this reference' } });
+    const langBtn = head.createEl('button', { text: L.other, cls: 'fs-help-lang', attr: { 'aria-label': T('Language of this reference') } });
     langBtn.onclick = async () => {
       this.settings.helpLanguage = lang === 'zh' ? 'en' : 'zh';
       await this.plugin.saveSettings();
       this.buildHelp();
     };
-    const close = head.createEl('button', { cls: 'fs-help-close clickable-icon', attr: { 'aria-label': 'Close' } });
+    const close = head.createEl('button', { cls: 'fs-help-close clickable-icon', attr: { 'aria-label': T('Close') } });
     setIcon(close, 'x');
     if (!close.querySelector('svg')) close.setText('×');
     close.onclick = () => this.toggleHelp();
@@ -279,9 +338,7 @@ class FigureModal extends Modal {
       empty.toggle(!any);
     };
     this.helpSearch.addEventListener('input', filter);
-    this.helpSearch.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.helpSearch.value) { e.preventDefault(); e.stopPropagation(); this.helpSearch.value = ''; filter(); }
-    });
+    this.clearHelpSearch = () => { this.helpSearch.value = ''; filter(); };
   }
 
   /* ---------- source editing ---------- */
@@ -320,27 +377,39 @@ class FigureModal extends Modal {
       apply();
       this.initial = this.textarea.value;
       this.dirty = false;
-      this.setNote(text, { label: 'Undo', run: () => { this.setSource(before, true); this.setNote(''); } });
-    } else this.setNote(text, { label: 'Use it', run: () => { apply(); this.setNote(''); } });
+      this.setNote(text, { label: T('Undo'), run: () => { this.setSource(before, true); this.setNote(''); } });
+    } else this.setNote(text, { label: T('Use it'), run: () => { apply(); this.setNote(''); } });
     return true;
   }
 
   insertTemplate(t, append) {
     const cur = this.textarea.value;
     const next = append && cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${t.source}\n` : `${t.source}\n`;
-    this.setSource(next, true);
+    if (!append) this.plugin.keepDraft(cur);
+    this.replaceAll(next);
+  }
+
+  /** Another figure altogether (undo brings the old one back). */
+  replaceAll(text) {
+    this.setSource(text, true);
     this.userZoomed = false;
     window.clearTimeout(this.timer);
     this.render();
     this.fit(true);
+    if (!this.editing) this.plugin.saveDraft(text);
   }
 
   onInput() {
+    this.closePick(); // lines may have moved
     this.dirty = true;
     window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       this.render();
-      if (!this.editing) this.plugin.saveDraft(this.textarea.value);
+      if (this.editing) return;
+      const text = this.textarea.value;
+      // everything deleted: the figure that was there stays among the drafts
+      if (!text.trim()) this.plugin.keepDraft(this.settings.draft);
+      this.plugin.saveDraft(text);
     }, 90);
   }
 
@@ -349,6 +418,11 @@ class FigureModal extends Modal {
     ta.addEventListener('input', () => this.onInput());
     ta.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return; // Enter / Tab belong to the input method
+      if (this.suggest.key(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === 'Enter') {
         e.preventDefault();
@@ -373,6 +447,7 @@ class FigureModal extends Modal {
         const head = line.trim().split(/\s+/)[0];
         if (!indent && BLOCK_KINDS.includes(head) && !['arrow', 'text', 'space'].includes(head)) indent = '  ';
         document.execCommand('insertText', false, `\n${indent}`);
+        this.suggest.hide();
       }
     });
   }
@@ -384,7 +459,7 @@ class FigureModal extends Modal {
     const s = ta.selectionStart;
     const e = ta.selectionEnd;
     const lineStart = v.lastIndexOf('\n', s - 1) + 1;
-    if (dir > 0 && s === e) { document.execCommand('insertText', false, '  '); return; }
+    if (dir > 0 && s === e) { document.execCommand('insertText', false, '  '); this.suggest.hide(); return; }
     const lineEnd = v.indexOf('\n', e - (e > s && v[e - 1] === '\n' ? 1 : 0));
     const end = lineEnd < 0 ? v.length : lineEnd;
     const block = v.slice(lineStart, end);
@@ -437,7 +512,7 @@ class FigureModal extends Modal {
     } catch (err) {
       console.error(err);
       this.errorsEl.empty();
-      this.errorsEl.createDiv({ cls: 'fs-error', text: `Internal error: ${err.message}` });
+      this.errorsEl.createDiv({ cls: 'fs-error', text: T(`Internal error: ${err.message}`) });
       return;
     }
     this.result = res;
@@ -446,7 +521,7 @@ class FigureModal extends Modal {
     this.paper.empty();
     if (res.empty) {
       this.paper.addClass('is-empty');
-      this.paper.createDiv({ cls: 'fs-empty', text: 'Type a block (array, table, tree, graph, list, chains…) or pick a template.' });
+      this.paper.createDiv({ cls: 'fs-empty', text: T('Type a block (array, table, tree, graph, list, chains…) or pick a template.') });
     } else {
       this.paper.removeClass('is-empty');
       this.paper.appendChild(svg);
@@ -456,11 +531,11 @@ class FigureModal extends Modal {
     this.errorsEl.empty();
     for (const err of res.errors) {
       const row = this.errorsEl.createDiv({ cls: err.warn ? 'fs-error is-warn' : 'fs-error' });
-      row.createSpan({ cls: 'fs-error-line', text: `Line ${err.line}` });
-      row.createSpan({ text: ` ${err.msg}` });
+      row.createSpan({ cls: 'fs-error-line', text: T(`Line ${err.line}`) });
+      row.createSpan({ text: ` ${T(err.msg)}` });
       row.onclick = () => this.gotoLine(err.line);
     }
-    this.statusEl.setText(res.empty ? '' : `${res.width} × ${res.height} px${res.hits.length ? ' · drag graph nodes to move them' : ''}`);
+    this.statusEl.setText(res.empty ? '' : `${res.width} × ${res.height} px${res.picks.length ? T(' · click a shape to edit it') : ''}${res.hits.length ? T(' · drag graph nodes to move them') : ''}`);
   }
 
   applyZoom() {
@@ -468,6 +543,7 @@ class FigureModal extends Modal {
     this.svgEl.setAttribute('width', String(this.result.width * this.zoom));
     this.svgEl.setAttribute('height', String(this.result.height * this.zoom));
     this.zoomLabel.setText(`${Math.round(this.zoom * 100)}%`);
+    this.placePick();
   }
 
   setZoom(z, user = true) {
@@ -504,10 +580,29 @@ class FigureModal extends Modal {
     };
     el.addEventListener('pointermove', (e) => {
       if (this.drag) return;
-      el.toggleClass('fs-can-drag', !!hitAt(e));
+      const drag = !!hitAt(e);
+      el.toggleClass('fs-can-drag', drag);
+      el.toggleClass('fs-can-pick', !drag && this.hasFigure() && !!pickAt(this.result.picks, ...toSvg(e)));
     });
+    // a click on a shape: its line in the source, its label and its colour
+    let press = null;
+    el.addEventListener('pointerdown', (e) => { press = e.button === 0 ? [e.clientX, e.clientY] : null; });
+    el.addEventListener('pointerup', (e) => {
+      if (!press || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 3) return;
+      press = null;
+      if (e.target.closest('.fs-pick') || !this.hasFigure() || (this.drag && this.drag.moved)) return;
+      // the text may be newer than the drawing
+      window.clearTimeout(this.timer);
+      this.render();
+      const pick = this.hasFigure() && pickAt(this.result.picks, ...toSvg(e));
+      if (pick) this.openPick(pick); else this.closePick();
+    });
+    el.addEventListener('dblclick', (e) => {
+      if (this.pickInput && !e.target.closest('.fs-pick')) { this.pickInput.focus(); this.pickInput.select(); }
+    });
+    el.addEventListener('scroll', () => this.placePick());
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || e.target.closest('.fs-pick')) return;
       const hit = hitAt(e);
       if (!hit) return;
       e.preventDefault();
@@ -521,6 +616,8 @@ class FigureModal extends Modal {
     el.addEventListener('pointermove', (e) => {
       const d = this.drag;
       if (!d) return;
+      if (!d.moved && Math.hypot(e.clientX - d.cx, e.clientY - d.cy) <= 3) return; // still a click
+      this.closePick();
       let ux = d.hit.ux + ((e.clientX - d.cx) * d.k) / d.hit.unit;
       let uy = d.hit.uy - ((e.clientY - d.cy) * d.k) / d.hit.unit;
       if (!e.altKey) { ux = Math.round(ux * 10) / 10; uy = Math.round(uy * 10) / 10; }
@@ -550,6 +647,150 @@ class FigureModal extends Modal {
     }, { passive: false });
   }
 
+  /* ---------- editing a clicked shape ---------- */
+
+  hasFigure() { return !!(this.svgEl && this.result && !this.result.empty); }
+
+  /** Select the shape's source and show its label and colours next to it. */
+  openPick(pick) {
+    this.closePick();
+    const now = readPick(this.textarea.value, pick);
+    if (!now) return;
+    this.selectSource(now.from, now.to, pick.line);
+    this.pick = pick;
+    if (now.text !== undefined || now.color !== undefined) this.buildPick(now);
+    this.markPick();
+  }
+
+  closePick() {
+    this.pick = null;
+    this.pickInput = null;
+    if (this.pickEl) this.pickEl.remove();
+    this.pickEl = null;
+    if (this.markEl) this.markEl.remove();
+    this.markEl = null;
+  }
+
+  buildPick(now) {
+    const box = this.previewEl.createDiv('fs-pick');
+    this.pickEl = box;
+    if (now.text !== undefined) {
+      const input = box.createEl('input', { type: 'text', cls: 'fs-pick-text', attr: { spellcheck: 'false', 'aria-label': T('Label') } });
+      input.value = now.text;
+      this.pickInput = input;
+      input.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.applyPick({ text: input.value }, true);
+      });
+      input.addEventListener('change', () => this.applyPick({ text: input.value }));
+    }
+    if (now.color !== undefined) {
+      const row = box.createDiv('fs-pick-colors');
+      const add = (name, label) => {
+        const b = row.createEl('button', { cls: 'fs-swatch-btn', attr: { 'aria-label': label, 'aria-pressed': String((now.color || null) === name) } });
+        if (name) b.createSpan('fs-swatch').setCssProps({ '--fs-swatch': COLORS[name].fill });
+        else setIcon(b, 'ban');
+        b.toggleClass('is-active', (now.color || null) === name);
+        // keep the text field's focus, so that its `change` does not come in between
+        b.addEventListener('pointerdown', (e) => e.preventDefault());
+        b.onclick = () => {
+          if (this.pickInput && this.pickInput.value !== now.text) this.applyPick({ text: this.pickInput.value });
+          this.applyPick({ color: name });
+        };
+      };
+      add(null, T('Default colour'));
+      PICK_COLORS.forEach((c) => add(c, c));
+    }
+  }
+
+  /** Change the source, draw again and stay on the same shape. */
+  applyPick(change, close = false) {
+    const { pick } = this;
+    if (!pick || this.applying) return; // focusing the source below makes the text field report its change again
+    const nth = this.result.picks.filter((p) => p.block === pick.block && p.type === pick.type).indexOf(pick);
+    const before = this.textarea.value;
+    const next = editPick(before, pick, change);
+    const inInput = activeDocument.activeElement === this.pickInput;
+    if (next !== before) {
+      this.replaceSource(next);
+      window.clearTimeout(this.timer);
+      this.render();
+      if (!this.editing) this.plugin.saveDraft(next);
+    }
+    const same = this.result.picks.filter((p) => p.block === pick.block && p.type === pick.type)[nth];
+    if (close || !same) {
+      this.closePick();
+      this.textarea.focus();
+      return;
+    }
+    this.openPick(same);
+    if (inInput && this.pickInput) this.pickInput.focus();
+  }
+
+  /** Replace the changed part only: one undo step, and the rest keeps its place. */
+  replaceSource(next) {
+    const ta = this.textarea;
+    const old = ta.value;
+    this.applying = true;
+    let a = 0;
+    while (a < old.length && a < next.length && old[a] === next[a]) a++;
+    let b = 0;
+    while (b < old.length - a && b < next.length - a && old[old.length - 1 - b] === next[next.length - 1 - b]) b++;
+    ta.focus();
+    ta.setSelectionRange(a, old.length - b);
+    const put = next.slice(a, next.length - b);
+    const ok = put ? document.execCommand('insertText', false, put) : document.execCommand('delete');
+    if (!ok || ta.value !== next) ta.value = next;
+    this.applying = false;
+    this.suggest.hide();
+    this.dirty = true;
+  }
+
+  /** Outline the picked shape in the drawing. */
+  markPick() {
+    const p = this.pick;
+    if (this.markEl) this.markEl.remove();
+    this.markEl = null;
+    if (!p || !this.hasFigure()) return;
+    const NS = 'http://www.w3.org/2000/svg';
+    const el = activeDocument.createElementNS(NS, p.path ? 'polyline' : 'rect');
+    const set = (o) => Object.entries(o).forEach(([k, v]) => el.setAttribute(k, String(v)));
+    if (p.path) set({ points: p.path.map((q) => q.join(',')).join(' '), fill: 'none', 'stroke-width': 7, 'stroke-opacity': 0.35 });
+    else set({ x: p.cx - p.hw - 2, y: p.cy - p.hh - 2, width: p.hw * 2 + 4, height: p.hh * 2 + 4, rx: p.round ? Math.min(p.hw, p.hh) + 2 : 3, fill: 'none', 'stroke-width': 2 });
+    set({ stroke: getComputedStyle(this.previewEl).getPropertyValue('--interactive-accent').trim() || '#4a7dff', 'pointer-events': 'none' });
+    this.svgEl.appendChild(el);
+    this.markEl = el;
+    this.placePick();
+  }
+
+  /** The little editor sits under the shape, or above it near the bottom. */
+  placePick() {
+    const [p, box, pane] = [this.pick, this.pickEl, this.previewEl];
+    if (!p || !box || !this.markEl) return;
+    const shape = this.markEl.getBoundingClientRect();
+    const frame = pane.getBoundingClientRect();
+    const room = { w: pane.clientWidth, h: pane.clientHeight };
+    const below = shape.bottom - frame.top + 8;
+    const y = below + box.offsetHeight <= room.h ? below : Math.max(4, shape.top - frame.top - box.offsetHeight - 8);
+    const x = Math.max(4, Math.min((shape.left + shape.right) / 2 - frame.left - box.offsetWidth / 2, room.w - box.offsetWidth - 4));
+    // in the scrolled content
+    box.setCssProps({ '--fs-x': `${x + pane.scrollLeft}px`, '--fs-y': `${y + pane.scrollTop}px` });
+  }
+
+  /** Select a part of the source and bring its line into view. */
+  selectSource(from, to, line) {
+    const ta = this.textarea;
+    ta.focus();
+    ta.setSelectionRange(from, to);
+    const lh = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+    const y = (line - 1) * lh;
+    if (y < ta.scrollTop + lh || y > ta.scrollTop + ta.clientHeight - 3 * lh) ta.scrollTop = Math.max(0, y - 3 * lh);
+    this.suggest.hide();
+  }
+
   /* ---------- output ---------- */
 
   exportSettings(format) {
@@ -561,7 +802,7 @@ class FigureModal extends Modal {
     window.clearTimeout(this.timer);
     this.render();
     const source = this.textarea.value;
-    if (!source.trim() || (this.result && this.result.empty)) throw new Error('Nothing to export yet');
+    if (!source.trim() || (this.result && this.result.empty)) throw new Error(T('Nothing to export yet'));
     return exportFigure(source, format, this.exportSettings(format));
   }
 
@@ -569,7 +810,7 @@ class FigureModal extends Modal {
     const out = await this.build(format);
     if (format === 'png') await copyPng(out.bytes);
     else await copyText(new TextDecoder().decode(out.bytes));
-    new Notice(`Copied ${format.toUpperCase()} to clipboard`);
+    new Notice(T(`Copied ${format.toUpperCase()} to clipboard`));
   }
 
   async save(insert) {
@@ -582,13 +823,14 @@ class FigureModal extends Modal {
     const link = this.plugin.embedLink(file, notePath, out);
     if (insert && this.target && this.target.editor) {
       this.plugin.insertOnOwnLine(this.target.editor, link);
-      new Notice(`Inserted ${file.name}`);
+      new Notice(T(`Inserted ${file.name}`));
     } else {
       await copyText(link).catch(() => {});
-      new Notice(`Saved ${file.path} — embed link copied`);
+      new Notice(T(`Saved ${file.path} — embed link copied`));
     }
     this.finished = true;
     this.plugin.saveDraft('');
+    this.plugin.dropDraft(this.textarea.value);
     this.close();
   }
 
@@ -600,8 +842,8 @@ class FigureModal extends Modal {
     await this.plugin.refreshLinkWidths(file, oldWidth, out);
     this.plugin.refreshEmbeds(file);
     this.plugin.sourceCache.delete(file.path);
-    const px = out.ext === 'png' ? ` at ${out.scale}× (${Math.round(out.width * out.scale)}×${Math.round(out.height * out.scale)} px, shown ${Math.round(out.width)} px wide)` : '';
-    new Notice(`Updated ${file.name}${px}`);
+    const px = out.ext === 'png' ? T(` at ${out.scale}× (${Math.round(out.width * out.scale)}×${Math.round(out.height * out.scale)} px, shown ${Math.round(out.width)} px wide)`) : '';
+    new Notice(T(`Updated ${file.name}${px}`));
     this.finished = true;
     this.close();
   }
@@ -610,15 +852,21 @@ class FigureModal extends Modal {
     if (this.dirty && !this.finished && !this.confirming && this.textarea.value.trim()) {
       this.confirming = true;
       const bar = this.contentEl.createDiv('fs-confirm');
-      bar.createSpan({ text: this.editing ? 'Unsaved changes to this figure.' : 'Close the panel? The figure stays as a draft.' });
-      const keep = bar.createEl('button', { text: 'Keep editing' });
-      const leave = bar.createEl('button', { text: this.editing ? 'Discard' : 'Close', cls: this.editing ? 'mod-warning' : '' });
+      bar.createSpan({ text: T(this.editing ? 'Unsaved changes to this figure.' : 'Close the panel? The figure stays as a draft.') });
+      const keep = bar.createEl('button', { text: T('Keep editing') });
+      const leave = bar.createEl('button', { text: T(this.editing ? 'Discard' : 'Close'), cls: this.editing ? 'mod-warning' : '' });
       const save = bar.createEl('button', { text: this.primary.textContent, cls: 'mod-cta' });
       const done = () => { bar.remove(); this.confirming = false; };
-      keep.onclick = () => { done(); this.textarea.focus(); };
-      leave.onclick = () => { this.finished = !!this.editing; done(); this.dirty = false; super.close(); };
+      this.keepEditing = () => { done(); this.textarea.focus(); };
+      keep.onclick = this.keepEditing;
+      leave.onclick = () => {
+        if (this.editing) this.plugin.keepDraft(this.textarea.value); // discarded by mistake?
+        this.finished = !!this.editing;
+        done();
+        this.dirty = false;
+        super.close();
+      };
       save.onclick = () => { done(); this.primary.click(); };
-      bar.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); keep.click(); } });
       keep.focus();
       return;
     }

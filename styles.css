@@ -46,6 +46,7 @@
 }
 
 .fs-left {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -66,6 +67,74 @@
   overflow: auto;
   padding: 10px 12px;
   border-radius: var(--radius-m);
+}
+
+.fs-suggest {
+  position: absolute;
+  left: var(--fs-x, 0);
+  top: var(--fs-y, 0);
+  z-index: 4;
+  max-width: 100%;
+  max-height: 216px;
+  overflow: auto;
+  padding: 4px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+  font-size: var(--font-ui-smaller);
+}
+
+.fs-suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border-radius: var(--radius-s);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fs-suggest-row:hover,
+.fs-suggest-row.is-selected { background: var(--background-modifier-hover); }
+
+.fs-suggest-row.is-selected { box-shadow: inset 2px 0 0 var(--interactive-accent); }
+
+/* Enter would start a new line here: Tab takes the first word */
+.fs-suggest-row.is-first::after {
+  content: 'Tab';
+  margin-left: auto;
+  padding: 0 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  color: var(--text-faint);
+}
+
+.fs-suggest-word { font-family: var(--font-monospace); }
+
+.fs-suggest-note {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fs-swatch {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 3px;
+  background: var(--fs-swatch);
+}
+
+/* measures the text before the word being completed */
+.fs-source.fs-probe {
+  position: absolute;
+  visibility: hidden;
+  width: auto;
+  padding: 0;
+  border: none;
+  overflow: visible;
 }
 
 .fs-errors {
@@ -110,6 +179,7 @@
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
   touch-action: none;
+  position: relative;
 }
 
 .fs-paper {
@@ -147,6 +217,49 @@
  * element of the figure back to its own attributes. Exports are unaffected
  * (they render the SVG on its own). */
 .fs-paper svg * { all: revert-layer; }
+
+.fs-preview.fs-can-pick { cursor: pointer; }
+
+.fs-pick {
+  position: absolute;
+  left: var(--fs-x, 0);
+  top: var(--fs-y, 0);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+  cursor: default;
+}
+
+.fs-pick-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 212px;
+}
+
+.fs-swatch-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  border: 1px solid transparent;
+}
+
+.fs-swatch-btn svg { width: 14px; height: 14px; }
+
+.fs-swatch-btn .fs-swatch { width: 16px; height: 16px; }
+
+.fs-swatch-btn.is-active { border-color: var(--interactive-accent); }
 
 .fs-preview.fs-can-drag { cursor: grab; }
 
@@ -357,4 +470,17 @@
   --background-modifier-border: var(--text-error);
   --background-modifier-border-hover: var(--text-error);
   --background-modifier-border-focus: var(--text-error);
+}
+
+.fs-draft-text {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fs-draft-time {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
 }

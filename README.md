@@ -4,6 +4,8 @@ Draw figures for algorithms, data structures and theoretical computer science fr
 
 [中文说明](README.zh-CN.md)
 
+The interface follows Obsidian's language: English, or Chinese when Obsidian runs in Chinese.
+
 ![Six figures drawn with Figure Suite: an array partition, a red-black tree, a shortest-path graph, an LCS table, a hash table with chaining, and an AVL tree](docs/showcase.png)
 
 ![Six theory figures drawn with Figure Suite: an NFA, a Turing machine tape, a Hasse diagram, a parse tree, a Markov chain, and a CYK table](docs/theory.png)
@@ -21,6 +23,9 @@ Draw figures for algorithms, data structures and theoretical computer science fr
 - **Helpful editor.**
   - 41 starter templates and a searchable built-in syntax reference (English and 中文) whose examples you can insert with one click.
   - Errors and warnings point at the line, including typos, out-of-range indices and unknown commands.
+- **Edit in the drawing.** Click a cell, node or edge to select its source and change its label or colour on the spot.
+- **Suggestions while you type**: block types, options, flags and colours, each with a short note. <kbd>Tab</kbd> accepts; <kbd>Ctrl</kbd>+<kbd>Space</kbd> opens the list any time.
+- **Earlier drafts**: the last 10 figures that were replaced before they were saved stay behind the history button.
 
 ## Getting started
 
@@ -143,6 +148,7 @@ The plugin is plain JavaScript with no dependencies. `build.py` concatenates `sr
 ```bash
 python3 build.py            # build main.js and styles.css
 node tests/test-engine.js   # parser, labels, every template and help example, PNG/SVG round trips
+node tests/test-i18n.js     # every interface text has a Chinese one
 ```
 
 | File | Purpose |
@@ -158,6 +164,8 @@ node tests/test-engine.js   # parser, labels, every template and help example, P
 | `src/seq.js`, `src/timeline.js`, `src/sets.js` | `seq`, `timeline`, `sets` |
 | `src/compose.js` | panels and the final SVG |
 | `src/export.js` | PNG rasterising, source embedding, clipboard |
+| `src/complete.js`, `src/suggest.js` | suggestions while typing: what to offer, and the list |
+| `src/i18n.js`, `src/zh.js` | interface language: `T('English text')` and the Chinese texts |
 | `src/panel.js` | the editor panel |
 | `src/help.js` | the syntax reference |
 | `src/main.js` | commands, menus, the edit button, settings |

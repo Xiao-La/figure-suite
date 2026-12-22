@@ -23,8 +23,15 @@ class Rec {
     this.ops = [];
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
     this.hits = [];
+    this.picks = [];
     this.anchors = new Map();
   }
+
+  /**
+   * An area of the drawing that a click in the preview leads back to the source:
+   * { type, line, tok, … } (see edit.js) with a centre and half sizes, or `path` for lines.
+   */
+  pick(spec) { if (spec.line) this.picks.push(spec); }
 
   /**
    * Name a shape that `link` lines can point at. shape: { kind: 'rect' | 'ellipse',
@@ -97,7 +104,7 @@ class Rec {
     if (!Number.isFinite(x1)) { x1 = 0; y1 = 0; x2 = 0; y2 = 0; }
     x1 -= pad; y1 -= pad; x2 += pad; y2 += pad;
     const ops = this.ops;
-    const hits = this.hits;
+    const { hits, picks } = this;
     const anchors = this.anchors;
     anchors.set('', { kind: 'rect', cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, hw: (x2 - x1) / 2, hh: (y2 - y1) / 2, whole: true });
     const res = {
@@ -110,7 +117,9 @@ class Rec {
         const dy = oy - y1;
         res.shift = [dx, dy];
         for (const fn of ops) fn(svg, dx, dy);
-        if (sink) for (const h of hits) sink.push({ ...h, x: h.x + dx, y: h.y + dy, ox: dx, oy: dy });
+        if (!sink) return;
+        for (const h of hits) sink.hits.push({ ...h, x: h.x + dx, y: h.y + dy, ox: dx, oy: dy });
+        for (const p of picks) sink.picks.push({ ...p, dx, dy });
       },
     };
     return res;
@@ -129,11 +138,11 @@ function layoutArray(block, ctx, errors) {
   const small = size * 0.8;
   const o = block.opts;
   const cells = [];
-  const pushToken = (tok) => {
+  const pushToken = (tok, line, k) => {
     const { label, color } = splitColor(tok);
-    cells.push({ label: label === '_' ? '' : label, color });
+    cells.push({ label: label === '_' ? '' : label, color, line, tok: k });
   };
-  for (const entry of block.data) tokenize(entry.text).forEach((t) => pushToken(t.text));
+  for (const entry of block.data) tokenize(entry.text).forEach((t, k) => pushToken(t.text, entry.line, k));
   const shade = new RangeColors();
   const ptrs = [];
   const spans = [];
@@ -144,7 +153,7 @@ function layoutArray(block, ctx, errors) {
   const barLines = [];
   for (const d of block.directives) {
     const toks = tokenize(d.rest).map((t) => t.text);
-    if (d.name === 'values') toks.forEach(pushToken);
+    if (d.name === 'values') toks.forEach((t, k) => pushToken(t, d.line, k + 1));
     else if (d.name === 'shade' || d.name === 'color') {
       const color = isColor(toks[toks.length - 1]) ? toks.pop() : 'shade';
       for (const t of toks) {
@@ -217,6 +226,7 @@ function layoutArray(block, ctx, errors) {
     rec.rect(cellX(idx), cellY(idx), cw, ch, col.fill, { width: ctx.lw });
     rec.label(c.label, cellX(idx) + cw / 2, cellY(idx) + ch / 2, size, col.text);
     rec.anchor(idx, { kind: 'rect', cx: cellX(idx) + cw / 2, cy: cellY(idx) + ch / 2, hw: cw / 2, hh: ch / 2, cell: !c.label });
+    rec.pick({ type: 'cell', line: c.line, tok: c.tok, cx: cellX(idx) + cw / 2, cy: cellY(idx) + ch / 2, hw: cw / 2, hh: ch / 2 });
   });
   if (!n) rec.ext(0, 0, cw, ch);
   // name
@@ -318,9 +328,9 @@ function layoutArray(block, ctx, errors) {
 function layoutTable(block, ctx, errors) {
   const size = ctx.size;
   const o = block.opts;
-  const rows = block.data.map((entry) => tokenize(entry.text).map((t) => {
+  const rows = block.data.map((entry) => tokenize(entry.text).map((t, tok) => {
     const { label, color } = splitColor(t.text);
-    return { label: label === '_' ? '' : label, color };
+    return { label: label === '_' ? '' : label, color, line: entry.line, tok };
   }));
   const R = rows.length;
   const C = Math.max(0, ...rows.map((r) => r.length));
@@ -398,6 +408,7 @@ function layoutTable(block, ctx, errors) {
     const col = fillFor(c.color || shade.get(`${r + start},${k + start}`) || o.fill, ctx, 'table');
     rec.label(c.label, xs[k] + colW[k] / 2, r * rowH + rowH / 2, size, col.text);
     rec.anchor(`${r + start},${k + start}`, { kind: 'rect', cx: xs[k] + colW[k] / 2, cy: r * rowH + rowH / 2, hw: colW[k] / 2, hh: rowH / 2, cell: !c.label });
+    rec.pick({ type: 'cell', line: c.line, tok: c.tok, cx: xs[k] + colW[k] / 2, cy: r * rowH + rowH / 2, hw: colW[k] / 2, hh: rowH / 2 });
   }));
   rec.ext(0, 0, W, H);
   // grid styles
@@ -515,9 +526,9 @@ function layoutList(block, ctx, errors) {
   const doubly = truthy(o.double);
   const name = block.pos.length ? block.pos.join(' ') : '';
   const nodes = [];
-  for (const entry of block.data) tokenize(entry.text).forEach((t) => {
+  for (const entry of block.data) tokenize(entry.text).forEach((t, tok) => {
     const { label, color } = splitColor(t.text);
-    nodes.push({ label, color });
+    nodes.push({ label, color, line: entry.line, tok });
   });
   const shade = new RangeColors();
   let namesAt = 0;
@@ -557,6 +568,7 @@ function layoutList(block, ctx, errors) {
       : [{ label: nd.label }, { slash: last }];
     drawRecord(rec, starts[k], 0, fields, fw, h, nd.color || shade.get(k + 1) || o.fill, ctx);
     rec.anchor(k + 1, { kind: 'rect', cx: starts[k] + nodeW / 2, cy: h / 2, hw: nodeW / 2, hh: h / 2 });
+    rec.pick({ type: 'cell', line: nd.line, tok: nd.tok, cx: starts[k] + nodeW / 2, cy: h / 2, hw: nodeW / 2, hh: h / 2 });
   });
   const off = doubly ? h * 0.16 : 0;
   for (let k = 0; k + 1 < nodes.length; k++) {
@@ -628,6 +640,7 @@ function layoutSetList(name, nodes, fillAt, block, ctx) {
     rec.label(nd.label, x + fw / 2, h * 1.5, size, col.text);
     if (k === n - 1) rec.line(x + fw * 0.3, h * 2.75, x + fw * 0.7, h * 2.25, { width: lw, color: col.text });
     rec.anchor(k + 1, { kind: 'rect', cx: x + fw / 2, cy: h * 1.5, hw: fw / 2, hh: h * 1.5 });
+    rec.pick({ type: 'cell', line: nd.line, tok: nd.tok, cx: x + fw / 2, cy: h * 1.5, hw: fw / 2, hh: h * 1.5 });
     const from = k ? starts[k - 1] + fw / 2 : slotX + slot / 2;
     rec.connector(from, nextY, x, nextY, { end: true, width: lw });
     if (k) pointerStub(rec, from, starts[k - 1] + fw, nextY, fillAt(k - 1), ctx);
@@ -654,8 +667,10 @@ function layoutChains(block, ctx, errors) {
     const m = entry.text.match(/^(\S+?):(?:\s+(.*))?$/) || entry.text.match(/^(\S+?):(.*)$/);
     const key = m ? m[1] : String(k + start);
     const rest = m ? (m[2] || '') : entry.text;
-    const items = tokenize(rest).map((t) => splitColor(t.text)).filter((it) => it.label !== '/' && it.label !== '_' && it.label !== '');
-    return { key, items };
+    // `1:a b` glues the first key to the slot: such a line can only be jumped to
+    const type = m && !/^\S+?:(?:\s|$)/.test(entry.text) ? 'line' : 'cell';
+    const items = tokenize(rest).map((t, tok) => ({ ...splitColor(t.text), type, line: entry.line, tok: tok + (m ? 1 : 0) })).filter((it) => it.label !== '/' && it.label !== '_' && it.label !== '');
+    return { key, items, line: entry.line };
   });
   const shade = new Map();
   for (const d of block.directives) {
@@ -676,6 +691,7 @@ function layoutChains(block, ctx, errors) {
     const y = r * rowH;
     rec.rect(0, y, sw, rowH, slotFill.fill, { width: ctx.lw });
     rec.anchor(slot.key, { kind: 'rect', cx: sw / 2, cy: y + rowH / 2, hw: sw / 2, hh: rowH / 2, cell: true });
+    rec.pick({ type: 'line', line: slot.line, cx: sw / 2, cy: y + rowH / 2, hw: sw / 2, hh: rowH / 2 });
     rec.labelAt(slot.key, -size * 0.45, y + rowH / 2, size * 0.8, 'r');
     if (!slot.items.length) {
       rec.line(sw * 0.25, y + rowH * 0.75, sw * 0.75, y + rowH * 0.25, { width: ctx.lw });
@@ -690,6 +706,7 @@ function layoutChains(block, ctx, errors) {
       const fields = doubly ? [{ slash: k === 0 }, { label: it.label }, { slash: last }] : [{ label: it.label }, { slash: last }];
       drawRecord(rec, x, cy - rh / 2, fields, fw, rh, it.color || shade.get(it.label) || o.fill, ctx);
       rec.anchor(`${slot.key},${k + 1}`, { kind: 'rect', cx: x + (nf * fw) / 2, cy, hw: (nf * fw) / 2, hh: rh / 2 });
+      rec.pick({ type: it.type, line: it.line, tok: it.tok, cx: x + (nf * fw) / 2, cy, hw: (nf * fw) / 2, hh: rh / 2 });
       if (!last) {
         const nx = x + nf * fw + gap;
         const off = doubly ? rh * 0.16 : 0;
@@ -713,7 +730,10 @@ function layoutChains(block, ctx, errors) {
 function layoutText(block, ctx) {
   const o = block.opts;
   const size = num(o.size, ctx.size);
-  const lines = [block.pos.join(' '), ...block.data.map((d) => d.text)].filter((l) => l.trim());
+  const from = [{ type: 'text', line: block.line }, ...block.data.map((d) => ({ type: 'raw', line: d.line }))];
+  const all = [block.pos.join(' '), ...block.data.map((d) => d.text)];
+  const lines = all.filter((l) => l.trim());
+  const picks = from.filter((_, k) => all[k].trim());
   const mode = o.mode === 'math' || truthy(o.math) ? 'math' : 'text';
   const rec = new Rec();
   let y = 0;
@@ -725,6 +745,7 @@ function layoutText(block, ctx) {
     const text = truthy(o.bold) ? `\\textbf{${l}}` : l;
     const x = align === 'left' ? m.w / 2 : align === 'right' ? W - m.w / 2 : W / 2;
     rec.label(text, x, y + m.h / 2, size, strokeOf(o.color), mode);
+    rec.pick({ ...picks[k], cx: x, cy: y + m.h / 2, hw: m.w / 2, hh: m.h / 2 });
     y += Math.max(m.h, size) + size * 0.35;
   });
   return rec.done();
@@ -749,6 +770,8 @@ function layoutArrow(block, ctx) {
     if (label) rec.label(label, len / 2, -size * 0.45 - m.h / 2, size, '#000', 'text');
     rec.ext(0, -4, len, 4);
   }
+  const [x1, y1, x2, y2] = rec.box;
+  rec.pick({ type: 'arrow', line: block.line, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, hw: (x2 - x1) / 2, hh: (y2 - y1) / 2 });
   return rec.done(2);
 }
 

@@ -143,6 +143,7 @@ function layoutSeq(block, ctx, errors) {
   for (const it of items) {
     if (it.kind === 'event') {
       const [x, y] = P(it.at.index, it.t0);
+      rec.pick({ type: 'event', line: it.line, cx: x, cy: y, hw: 7, hh: 7 });
       dot(x, y);
       if (it.label) {
         if (dir === 'down') rec.labelAt(it.label, x + size * 0.45, y, size, 'l');
@@ -159,11 +160,13 @@ function layoutSeq(block, ctx, errors) {
       const y2 = dir === 'down' ? Math.max(y2raw, y1 + size * 1.2) : y1;
       if (dir === 'down') {
         const w = size * 1.8;
+        rec.pick({ type: 'message', line: it.line, path: [[x1, y1], [x1 + w, y1], [x1 + w, y2], [x1, y2]] });
         rec.poly([[x1, y1], [x1 + w, y1], [x1 + w, y2], [x1, y2]], { width, color: it.color, dash });
         if (it.label) rec.labelAt(it.label, x1 + w + size * 0.4, (y1 + y2) / 2, size, 'l');
       } else {
         const [x2] = P(it.to.index, Math.max(it.t1, it.t0 + 0.6));
         const h = size * 1.2;
+        rec.pick({ type: 'message', line: it.line, path: [[x1, y1], [x1, y1 - h], [x2, y1 - h], [x2, y1]] });
         rec.poly([[x1, y1], [x1, y1 - h], [x2, y1 - h], [x2, y1]], { width, color: it.color, dash });
         if (it.label) { const m = lab(it.label); rec.label(it.label, (x1 + x2) / 2, y1 - h - size * 0.3 - m.h / 2, size); }
       }
@@ -171,6 +174,7 @@ function layoutSeq(block, ctx, errors) {
     }
     let [x2, y2] = P(it.to.index, it.t1);
     if (it.lost) { x2 = x1 + (x2 - x1) * 0.62; y2 = y1 + (y2 - y1) * 0.62; }
+    rec.pick({ type: 'message', line: it.line, path: [[x1, y1], [x2, y2]] });
     rec.connector(x1, y1, x2, y2, { end: !it.lost, start: it.both, width, color: it.color, dash });
     if (it.lost) {
       const k = size * 0.3;
@@ -185,7 +189,9 @@ function layoutSeq(block, ctx, errors) {
       let ny = -(x2 - x1) / len;
       if (ny > 0 || (Math.abs(ny) < 1e-6 && nx < 0)) { nx = -nx; ny = -ny; } // the side above the arrow
       const off = Math.abs(nx) * (m.w / 2) + Math.abs(ny) * (m.h / 2) + 3;
-      rec.label(it.label, (x1 + x2) / 2 + nx * off, (y1 + y2) / 2 + ny * off, size);
+      const [lx, ly] = [(x1 + x2) / 2 + nx * off, (y1 + y2) / 2 + ny * off];
+      rec.label(it.label, lx, ly, size);
+      rec.pick({ type: 'message', line: it.line, cx: lx, cy: ly, hw: m.w / 2, hh: m.h / 2 });
     }
   }
   return rec.done();

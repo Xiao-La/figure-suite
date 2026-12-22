@@ -15,8 +15,6 @@ const DEFAULT_SETTINGS = {
   helpLanguage: 'auto',
 };
 
-const EMBED_RE = /!\[\[([^\]|#]+)(#[^\]|]*)?(?:\|([^\]]*))?\]\]|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-
 class FigureSuitePlugin extends Plugin {
   async onload() {
     await this.loadSettings();
@@ -169,15 +167,27 @@ class FigureSuitePlugin extends Plugin {
   saveDraft(text) {
     this.settings.draft = text;
     window.clearTimeout(this.draftTimer);
-    this.draftTimer = window.setTimeout(() => this.saveSettings(), 500);
+    this.draftTimer = window.setTimeout(() => { this.draftTimer = null; this.saveSettings(); }, 500);
   }
 
   onunload() {
-    document.querySelectorAll('.fs-edit-btn, .fs-edit-action').forEach((b) => b.remove());
-    document.querySelectorAll('.fs-has-edit').forEach((e) => e.removeClass('fs-has-edit'));
+    if (this.draftTimer) {
+      window.clearTimeout(this.draftTimer);
+      this.saveSettings();
+    }
+    for (const doc of this.openDocuments()) {
+      doc.querySelectorAll('.fs-edit-btn, .fs-edit-action').forEach((b) => b.remove());
+      doc.querySelectorAll('.fs-has-edit').forEach((e) => e.removeClass('fs-has-edit'));
+    }
   }
 
-  /** Fonts are only needed for drawing, so they load on first use. */
+  /** The main window's document and those of pop-out windows. */
+  openDocuments() {
+    const docs = new Set([document]);
+    this.app.workspace.iterateAllLeaves((leaf) => { if (leaf.view && leaf.view.containerEl) docs.add(leaf.view.containerEl.ownerDocument); });
+    return docs;
+  }
+
   /** Fonts travel inside main.js (src/fontdata.js); decode them on first use. */
   async loadFonts() {
     if (FS.fonts) return;
@@ -260,12 +270,7 @@ class FigureSuitePlugin extends Plugin {
   /** Embed link for a new figure file; PNGs get |width so they show at 1× size. */
   embedLink(file, notePath, out) {
     const width = this.settings.insertWidth && out.ext === 'png' && out.scale !== 1 ? String(Math.round(out.width)) : '';
-    let link = this.app.fileManager.generateMarkdownLink(file, notePath);
-    if (width) {
-      if (link.startsWith('[[')) link = link.replace(/\]\]$/, `|${width}]]`);
-      else link = link.replace(/^\[([^\]]*)\]/, (m, alt) => `[${alt || file.basename}|${width}]`);
-    }
-    return link.startsWith('!') ? link : `!${link}`;
+    return embedWithWidth(this.app.fileManager.generateMarkdownLink(file, notePath), width, file.basename);
   }
 
   /** The figure embed under the cursor (or the only one on the line). */
@@ -275,9 +280,7 @@ class FigureSuitePlugin extends Plugin {
     const line = editor.getLine(cur.line);
     const found = [];
     for (const m of line.matchAll(EMBED_RE)) {
-      let target = m[1] || m[5] || '';
-      // markdown links are URL-encoded; a stray % must not break the editor menu
-      if (!m[1]) try { target = decodeURIComponent(target); } catch (e) { /* keep raw */ }
+      const target = m[1] || decodeTarget(m[5] || m[6] || '');
       const file = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(target), noteFile.path);
       if (file && ['png', 'svg'].includes(file.extension)) found.push({ file, from: m.index, to: m.index + m[0].length });
     }
@@ -294,17 +297,8 @@ class FigureSuitePlugin extends Plugin {
     if (out.ext !== 'png' || !oldWidth) return;
     const width = Math.round(out.width);
     if (width === oldWidth) return;
-    const rewrite = (text, notePath) => text
-      .replace(/!\[\[([^\]|#]+)(#[^\]|]*)?\|(\d+)\]\]/g, (m, target, sub, w) => {
-        const f = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(target), notePath);
-        return f === file && Math.abs(Number(w) - oldWidth) <= 1 ? `![[${target}${sub || ''}|${width}]]` : m;
-      })
-      .replace(/!\[([^\]|]*)\|(\d+)\]\(([^)\s]+)\)/g, (m, alt, w, target) => {
-        let path = target;
-        try { path = decodeURIComponent(target); } catch (e) { /* keep raw */ }
-        const f = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(path), notePath);
-        return f === file && Math.abs(Number(w) - oldWidth) <= 1 ? `![${alt}|${width}](${target})` : m;
-      });
+    const rewrite = (text, notePath) => rewriteWidths(text, (target) => (
+      this.app.metadataCache.getFirstLinkpathDest(getLinkpath(target), notePath) === file), oldWidth, width);
     const linked = Object.entries(this.app.metadataCache.resolvedLinks || {}).filter(([, to]) => to && to[file.path]).map(([p]) => p);
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     for (const notePath of linked) {
@@ -332,10 +326,8 @@ class FigureSuitePlugin extends Plugin {
   refreshEmbeds(file) {
     const base = this.app.vault.getResourcePath(file).split('?')[0];
     const run = () => {
-      const docs = new Set([document]);
-      this.app.workspace.iterateAllLeaves((leaf) => { if (leaf.view && leaf.view.containerEl) docs.add(leaf.view.containerEl.ownerDocument); });
       const fresh = `${base}?${Date.now()}`;
-      for (const doc of docs) {
+      for (const doc of this.openDocuments()) {
         for (const img of doc.querySelectorAll('img')) {
           const src = img.getAttribute('src') || '';
           if (src.split('?')[0] === base) img.setAttribute('src', fresh);

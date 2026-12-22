@@ -11,12 +11,12 @@
 
 /* ---------------- expressions ---------------- */
 
-const PLOT_FUNCS = {
+const PLOT_FUNCS = dict({
   sqrt: Math.sqrt, lg: Math.log2, log: Math.log2, log2: Math.log2, ln: Math.log, log10: Math.log10,
   exp: Math.exp, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round,
   sin: Math.sin, cos: Math.cos, tan: Math.tan, min: Math.min, max: Math.max,
-};
-const PLOT_CONSTS = { e: Math.E, pi: Math.PI };
+});
+const PLOT_CONSTS = dict({ e: Math.E, pi: Math.PI });
 const PLOT_VARS = new Set(['n', 'x', 't', 'k']);
 
 /** Γ(z) by the Lanczos approximation (for n!). */
@@ -317,9 +317,7 @@ function layoutPlot(block, ctx, errors) {
   const autoTicks = (r, isX) => {
     if (isX && maxBars && !parseFloatRange(o.x)) return Array.from({ length: maxBars }, (_, k) => ({ v: k + 1, label: null }));
     const step = niceStep(r[1] - r[0]);
-    const out = [];
-    for (let v = Math.ceil(r[0] / step - 1e-9) * step; v <= r[1] + step * 1e-9; v += step) out.push({ v: Math.abs(v) < step * 1e-9 ? 0 : v, label: null });
-    return out;
+    return tickValues(r[0], r[1], step).map((v) => ({ v: Math.abs(v) < step * 1e-9 ? 0 : v, label: null }));
   };
   const xt = ticks.x || (showTicks ? autoTicks(xr, true) : []);
   const yt = ticks.y || (showTicks ? autoTicks(yr, false) : []);

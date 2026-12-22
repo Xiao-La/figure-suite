@@ -5,6 +5,18 @@
  * block occupies [ox, ox + w] × [oy, oy + h].
  */
 
+/** Colours of index ranges; the last one written wins. (Kept as ranges: `shade: 1..100000000` costs nothing.) */
+class RangeColors {
+  constructor() { this.ranges = []; }
+
+  add([from, to], color) { this.ranges.push({ from, to, color }); }
+
+  get(k) {
+    for (let i = this.ranges.length - 1; i >= 0; i--) if (k >= this.ranges[i].from && k <= this.ranges[i].to) return this.ranges[i].color;
+    return undefined;
+  }
+}
+
 /** Records draw operations with their bounding box, then replays them shifted. */
 class Rec {
   constructor() {
@@ -122,7 +134,7 @@ function layoutArray(block, ctx, errors) {
     cells.push({ label: label === '_' ? '' : label, color });
   };
   for (const entry of block.data) tokenize(entry.text).forEach((t) => pushToken(t.text));
-  const shade = new Map();
+  const shade = new RangeColors();
   const ptrs = [];
   const spans = [];
   const bars = [];
@@ -138,7 +150,7 @@ function layoutArray(block, ctx, errors) {
       for (const t of toks) {
         const r = parseRange(t);
         if (!r) { errors.push({ line: d.line, msg: `Bad index range "${t}"` }); continue; }
-        for (let k = r[0]; k <= r[1]; k++) shade.set(k, color);
+        shade.add(r, color);
         refs.push([r[0], d.line], [r[1], d.line]);
       }
     } else if (d.name === 'ptr') {
@@ -162,7 +174,7 @@ function layoutArray(block, ctx, errors) {
       const args = splitArgs(tokenize(d.rest.replace(/->/g, ' -> ')));
       const p = args.pos;
       const at = p.indexOf('->');
-      if (at !== 1) { errors.push({ line: d.line, msg: 'arc: expected "i -> j [label]"' }); continue; }
+      if (at !== 1 || !Number.isFinite(num(p[0], NaN)) || !Number.isFinite(num(p[2], NaN))) { errors.push({ line: d.line, msg: 'arc: expected "i -> j [label]"' }); continue; }
       const flags = p.slice(3);
       refs.push([num(p[0], NaN), d.line], [num(p[2], NaN), d.line]);
       arcs.push({
@@ -333,7 +345,9 @@ function layoutTable(block, ctx, errors) {
         }
         if (!ref) { errors.push({ line: d.line, msg: `Bad cell "${t}" (use (r,c), (r1..r2,c), row=2 or col=3)` }); continue; }
         if (ref.rows[0] < start || ref.rows[1] > start + R - 1 || ref.cols[0] < start || ref.cols[1] > start + C - 1) errors.push({ line: d.line, msg: `Cell ${t} is outside rows ${start}..${start + R - 1}, cols ${start}..${start + C - 1}`, warn: true });
-        for (let r = ref.rows[0]; r <= ref.rows[1]; r++) for (let c = ref.cols[0]; c <= ref.cols[1]; c++) shade.set(`${r},${c}`, color);
+        const [r1, r2] = [Math.max(ref.rows[0], start), Math.min(ref.rows[1], start + R - 1)];
+        const [c1, c2] = [Math.max(ref.cols[0], start), Math.min(ref.cols[1], start + C - 1)];
+        for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) shade.set(`${r},${c}`, color);
       }
     } else if (d.name === 'arrow' || d.name === 'path') {
       const args = splitArgs(tokenize(d.rest.replace(/->/g, ' -> ')));
@@ -505,13 +519,13 @@ function layoutList(block, ctx, errors) {
     const { label, color } = splitColor(t.text);
     nodes.push({ label, color });
   });
-  const shade = new Map();
+  const shade = new RangeColors();
   let namesAt = 0;
   for (const d of block.directives) {
     const toks = tokenize(d.rest).map((t) => t.text);
     if (d.name === 'shade' || d.name === 'color') {
       const color = isColor(toks[toks.length - 1]) ? toks.pop() : 'shade';
-      toks.forEach((t) => { const r = parseRange(t); if (r) for (let k = r[0]; k <= r[1]; k++) shade.set(k, color); else errors.push({ line: d.line, msg: `Bad index "${t}"` }); });
+      toks.forEach((t) => { const r = parseRange(t); if (r) shade.add(r, color); else errors.push({ line: d.line, msg: `Bad index "${t}"` }); });
     } else if (d.name === 'names') {
       namesAt = Math.round(num(toks[0], 1));
       if (!(namesAt >= 1 && namesAt <= nodes.length)) errors.push({ line: d.line, msg: `names: node ${toks[0]} is outside 1..${nodes.length}`, warn: true });

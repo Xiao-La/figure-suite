@@ -529,4 +529,77 @@ check('helpText zh', api.helpText('zh').includes('## 基础'));
   check('svgSize none', api.svgSize('<svg xmlns="http://www.w3.org/2000/svg">') === null);
 }
 
+// words that are also names on Object.prototype are ordinary words
+for (const src of ['array\n  1@constructor 2\n  shade: 1 constructor', 'graph\n  a constructor\n  a -> b color=constructor', 'figure background=constructor\narray\n  1', 'plot\n  constructor', 'text \\constructor']) {
+  const r = R(src);
+  check(`prototype word: ${src.split('\n')[0]}`, !/undefined|function|\[object/.test(r.svg), r.svg.match(/.{20}(undefined|function|\[object)/));
+}
+{
+  check('hex colours have 3, 4, 6 or 8 digits', !api.renderFigure('array\n  1@#12345').svg.includes('fill="#12345"') && api.renderFigure('array\n  1@#123456').svg.includes('fill="#123456"'));
+  check('background colour word', R('figure background=light\narray\n  1').svg.includes('fill="#e6e6e6"'));
+  check('background CSS name', R('figure background=ivory\narray\n  1').svg.includes('fill="ivory"'));
+  const bad = R('figure background="x\'<y"\narray\n  1');
+  check('bad background is reported', bad.errors.some((e) => /background/.test(e.msg)) && bad.svg.includes('height="' + bad.height + '" fill="#ffffff"'));
+  check('background=none is transparent', !/<rect x="0" y="0"/.test(R('figure background=none\narray\n  1').svg));
+  check('option values ignore case', R('tree shape=Box\n  a\n    b').svg === R('tree shape=box\n  a\n    b').svg);
+  check('sets unit=0 falls back', !R('sets unit=0\n  A\n  B').svg.includes('NaN'));
+  const zh = R('sets\n  甲\n  乙\n  shade: 甲&乙\n  shade: 甲-乙 light');
+  check('set names in Chinese work in formulas', !zh.errors.length, JSON.stringify(zh.errors));
+  const ids = [...zh.svg.matchAll(/<clipPath id="([^"]+)"/g)].map((m) => m[1]);
+  check('clip ids are unique', ids.length === 3 && new Set(ids).size === ids.length, ids.join());
+}
+
+// an arrow inside an option value is text, not an edge
+{
+  const edge = R('graph\n  a (0,0)\n  b (2,0)\n  a -> b label="x->y"');
+  check('edge label with an arrow', !edge.errors.length && edge.hits.length === 2, JSON.stringify(edge.hits.map((h) => h.id)));
+  const node = R('graph\n  a (0,0) above="p--q"\n  b (2,0)');
+  check('node note with dashes', !node.errors.length && node.hits.length === 2);
+  check('edges without spaces still split', R('graph\n  a->b--c').hits.length === 3);
+}
+
+// dragging nodes rewrites only the coordinate
+{
+  const move = (src, id = 'a') => api.setGraphPositions(src, 0, new Map([[id, [3, 4]]]));
+  check('move: quoted id', move('graph\n  "a b" red', 'a b') === 'graph\n  "a b" (3,4) red', move('graph\n  "a b" red', 'a b'));
+  check('move: undeclared quoted id', move('graph\n  "c d" -> e', 'c d') === 'graph\n  "c d" (3,4)\n  "c d" -> e', move('graph\n  "c d" -> e', 'c d'));
+  check('move: coordinate in the label stays', move('graph\n  a "p (1,2) q" (5, 6)') === 'graph\n  a "p (1,2) q" (3,4)');
+  check('move: coordinate in a comment stays', move('graph\n  a // was (1,2)') === 'graph\n  a (3,4) // was (1,2)', move('graph\n  a // was (1,2)'));
+  check('move: at=', move('graph\n  a at=(1, 2) red') === 'graph\n  a at=(3,4) red');
+}
+
+// huge ranges and tiny steps cost nothing
+{
+  const t0 = Date.now();
+  R('array\n  1 2\n  shade: 1..900000000');
+  R('list\n  1 2\n  shade: 1..900000000');
+  R('table\n  1 2\n  shade: (1..90000000,1..900000)');
+  R('timeline ticks=0.0000001\n  A 0..1000');
+  R('timeline ticks=1\n  A 100000000000000000..100000000000000100');
+  R('plot x=100000000000000000..100000000000000100\n  x');
+  check('huge ranges do not freeze', Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+  check('shade order: the last one wins', R('array\n  1 2 3\n  shade: 1..3 red\n  shade: 2 blue').svg.split('#c8202f').length === 3);
+}
+
+// emoji and stray characters
+{
+  const svg = R('array\n  😀 👨‍👩‍👧 "a👍🏽b"').svg;
+  check('emoji stay whole', ['>😀<', '>👨‍👩‍👧<', '>👍🏽<'].every((t) => svg.includes(t)) && !/\p{Cs}/u.test(svg));
+  check('control characters are dropped', !/[\u0000-\u0008]/.test(api.renderFigure('text a\u0001b', {}, { embedSource: true }).svg));
+}
+
+// embeds in notes
+{
+  const { embedWithWidth: w, rewriteWidths, EMBED_RE } = api;
+  check('width: wikilink from Obsidian', w('![[f.png]]', '300', 'f') === '![[f.png|300]]' && w('[[f.png]]', '300', 'f') === '![[f.png|300]]');
+  check('width: Markdown link', w('![](a/f%20(1).png)', '300', 'f') === '![f|300](a/f%20(1).png)');
+  check('width: none', w('[[f.png]]', '', 'f') === '![[f.png]]');
+  const targets = (s) => [...s.matchAll(EMBED_RE)].map((m) => m[1] || m[5] || m[6]);
+  check('embeds: tables, parentheses, <…>', targets('| ![[a.png\\|300]] | ![x](b(1).png) | ![[c.png#p|2]] ![](<d e.png>) |').join() === 'a.png,b(1).png,c.png,d e.png', targets('| ![[a.png\\|300]] | ![x](b(1).png) |').join());
+  const re = (s) => rewriteWidths(s, (t) => t === 'a (1).png', 300, 360);
+  check('widths follow the figure', re('![[a (1).png\\|300]] ![[a (1).png|300]] ![x|300](a%20(1).png) ![x|300](<a (1).png>)')
+    === '![[a (1).png\\|360]] ![[a (1).png|360]] ![x|360](a%20(1).png) ![x|360](<a (1).png>)');
+  check('widths of the user stay', re('![[a (1).png|200]] ![[b.png|300]]') === '![[a (1).png|200]] ![[b.png|300]]');
+}
+
 finish();

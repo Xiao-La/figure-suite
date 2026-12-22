@@ -21,24 +21,55 @@ function setGraphPositions(source, blockIndex, positions) {
   const indentOf = (lineNo) => (lines[lineNo - 1].match(/^[ \t]*/) || [''])[0];
   const bodyIndent = block.body.length ? indentOf(block.body[0].line) : '  ';
   const coord = ([x, y]) => `(${fmtCoord(x)},${fmtCoord(y)})`;
+  // a name the parser would not read back as one plain word is quoted
+  const nameOf = (id) => (/^[\p{L}\p{N}_.'^]+$/u.test(id) ? id : `"${id}"`);
   const missing = [];
   for (const [id, pos] of positions) {
     const node = g.nodes.get(id);
     if (!node) continue;
-    if (!node.line) { missing.push(`${bodyIndent}${id} at=${coord(pos)}`); continue; }
-    const k = node.line - 1;
-    let text = lines[k];
-    const atRe = /(\sat=)\(\s*-?[\d.]+\s*,\s*-?[\d.]+\s*\)/;
-    const bareRe = /(\s)\(\s*-?[\d.]+\s*,\s*-?[\d.]+\s*\)(?=\s|$)/;
-    if (atRe.test(text)) text = text.replace(atRe, `$1${coord(pos)}`);
-    else if (bareRe.test(text)) text = text.replace(bareRe, `$1${coord(pos)}`);
-    else {
-      // insert right after the id (keeps the line readable)
-      const m = text.match(/^([ \t]*)(\S+)/);
-      text = m ? `${m[1]}${m[2]} ${coord(pos)}${text.slice(m[0].length)}` : text;
-    }
-    lines[k] = text;
+    if (!node.line) { missing.push(`${bodyIndent}${nameOf(id)} ${coord(pos)}`); continue; }
+    const text = lines[node.line - 1];
+    // tokens, so that "(1,2)" in a quoted label or a comment is left alone
+    const toks = tokenize(stripComment(text));
+    if (!toks.length) continue;
+    const plain = toks.slice(1).filter((t) => !t.quoted);
+    const at = plain.filter((t) => /^at=/i.test(t.text)).pop();
+    const bare = plain.filter((t) => parsePoint(t.text)).pop();
+    const put = (from, to, s) => { lines[node.line - 1] = text.slice(0, from) + s + text.slice(to); };
+    if (at) put(at.start, at.end, `at=${coord(pos)}`);
+    else if (bare) put(bare.start, bare.end, coord(pos));
+    else put(toks[0].end, toks[0].end, ` ${coord(pos)}`); // right after the id keeps the line readable
   }
-  if (missing.length) lines.splice(block.line, 0, ...missing.map((l) => l.replace(/ at=/, ' ')));
+  if (missing.length) lines.splice(block.line, 0, ...missing);
   return lines.join('\n');
+}
+
+/* ---------------- embeds in notes ---------------- */
+
+// Inside a table the pipe is escaped: ![[a.png\|300]]. A Markdown target may be
+// in <…> or contain balanced parentheses.
+const MD_TARGET = '(?:<([^<>\\n]+)>|((?:[^()\\s<>]|\\([^()\\s]*\\))+))';
+/** Groups: 1 wikilink target, 2 #subpath, 3 alias; 4 alt text, 5 <target>, 6 target. */
+const EMBED_RE = new RegExp(`!\\[\\[([^\\]|#]+?)(#[^\\]|]*?)?(?:\\\\?\\|([^\\]]*))?\\]\\]|!\\[([^\\]]*)\\]\\(${MD_TARGET}(?:\\s+"[^"]*")?\\)`, 'g');
+
+/** Markdown targets are URL-encoded; a stray % must not break anything. */
+function decodeTarget(target) {
+  try { return decodeURIComponent(target); } catch (e) { return target; }
+}
+
+/** `link` (from Obsidian, with or without the leading "!") as an embed `width` pixels wide ('' = no width). */
+function embedWithWidth(link, width, name) {
+  const embed = link.startsWith('!') ? link : `!${link}`;
+  if (!width) return embed;
+  if (embed.startsWith('![[')) return embed.replace(/\]\]$/, `|${width}]]`);
+  return embed.replace(/^!\[([^\]]*)\]/, (m, alt) => `![${alt || name}|${width}]`);
+}
+
+/** Change |oldWidth to |width in every embed whose target `isFigure` accepts. */
+function rewriteWidths(text, isFigure, oldWidth, width) {
+  const same = (w) => Math.abs(Number(w) - oldWidth) <= 1;
+  return text
+    .replace(/(!\[\[([^\]|#]+?)(?:#[^\]|]*?)?\\?\|)(\d+)\]\]/g, (m, head, target, w) => (same(w) && isFigure(target) ? `${head}${width}]]` : m))
+    .replace(new RegExp(`(!\\[[^\\]|]*\\|)(\\d+)(\\]\\(${MD_TARGET}(?:\\s+"[^"]*")?\\))`, 'g'), (m, head, w, tail, angled, bare) => (
+      same(w) && isFigure(decodeTarget(angled || bare)) ? `${head}${width}${tail}` : m));
 }

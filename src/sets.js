@@ -16,7 +16,7 @@ function compileSetFormula(text, ids) {
   const s = String(text)
     .replace(/\\cap|∩/g, '&').replace(/\\cup|∪/g, '|').replace(/\\setminus|∖/g, '-')
     .replace(/\\overline\s*\{([^{}]*)\}/g, '~($1)').replace(/\\(bar|neg|lnot)/g, '~');
-  const toks = s.match(/[A-Za-z0-9_]+|[&|\-~!()']/g) || [];
+  const toks = s.match(/[\p{L}\p{N}_]+|[&|\-~!()']/gu) || [];
   let i = 0;
   const known = new Set(ids);
   function expr() {
@@ -58,7 +58,7 @@ function layoutSets(block, ctx, errors) {
   const size = ctx.size;
   const lw = ctx.lw;
   const o = block.opts;
-  const unit = num(o.unit, size * 3.4);
+  const unit = num(o.unit, 0) > 0 ? num(o.unit, 0) : size * 3.4;
   const sets = [];
   for (const entry of block.data) {
     const toks = tokenize(entry.text);
@@ -202,8 +202,8 @@ function layoutSets(block, ctx, errors) {
     svg.uid = (svg.uid || 0) + 1;
     const base = `fsset${svg.uid}`;
     regions.forEach((r, k) => {
-      const clipIds = r.inSets.map((q) => {
-        const id = `${base}c${k}${q.id.replace(/\W/g, '_')}`;
+      const clipIds = r.inSets.map((q, j) => {
+        const id = `${base}c${k}_${j}`;
         svg.defs.push(`<clipPath id="${id}">${ell(q, dx, dy, '')}</clipPath>`);
         return id;
       });

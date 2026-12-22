@@ -10,6 +10,9 @@
 const EDGE_OPS = ['<->', '->', '<-', '--', '<', '>'];
 const NODE_SHAPES = ['circle', 'box', 'point', 'none', 'ellipse', 'double'];
 
+/** `label=x->y` is one option, not an edge inside it. */
+const GRAPH_OPT = /^(?:bend|label|color|width|loop|hl|highlight|at|left|right|above|below|fill|stroke|r)=/i;
+
 function parseGraph(block, errors) {
   const nodes = new Map();
   const order = [];
@@ -30,7 +33,7 @@ function parseGraph(block, errors) {
     const raw = tokenize(entry.text);
     const toks = [];
     for (const t of raw) {
-      if (t.quoted) { toks.push(t); continue; }
+      if (t.quoted || GRAPH_OPT.test(t.text)) { toks.push(t); continue; }
       t.text.split(/(<->|->|<-|--)/).filter((p) => p !== '').forEach((p) => toks.push({ text: p, quoted: false }));
     }
     const isEdge = toks.length >= 3 && !toks[1].quoted && EDGE_OPS.includes(toks[1].text);

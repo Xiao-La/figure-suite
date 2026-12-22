@@ -79,8 +79,10 @@ function checkOpts(kind, opts, line, errors) {
       continue;
     }
     const allowed = OPT_VALUES[`${kind}.${k}`];
-    if (allowed && !allowed.includes(String(v).toLowerCase())) errors.push({ line, msg: `${kind} ${k}=${v}: expected ${allowed.join(' | ')}`, warn: true });
-    if (k in NUMERIC_OPTS && true) checkNumber(`${kind} ${k}`, v, NUMERIC_OPTS[k], line, errors);
+    // `shape=Box` means box: the drawing code compares lower-case words
+    if (allowed && allowed.includes(String(v).toLowerCase())) opts[k] = String(v).toLowerCase();
+    else if (allowed) errors.push({ line, msg: `${kind} ${k}=${v}: expected ${allowed.join(' | ')}`, warn: true });
+    if (k in NUMERIC_OPTS) checkNumber(`${kind} ${k}`, v, NUMERIC_OPTS[k], line, errors);
   }
 }
 
@@ -121,7 +123,8 @@ const DIRECTIVES = {
 
 /**
  * Split a line into tokens: whitespace separated, but quotes, (...), [...]
- * and {...} are kept whole. Returns [{ text, quoted }].
+ * and {...} are kept whole. Returns [{ text, quoted, start, end }]: the token
+ * is written at line.slice(start, end).
  */
 function tokenize(line) {
   const out = [];
@@ -153,7 +156,7 @@ function tokenize(line) {
       text += ch;
       i++;
     }
-    out.push({ text, quoted, start });
+    out.push({ text, quoted, start, end: i });
   }
   return out;
 }
@@ -305,7 +308,7 @@ function parsePoint(text) {
   return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
 }
 
-const isColor = (word) => !!word && (word in COLORS || /^#[0-9a-f]{3,8}$/i.test(word));
+const isColor = (word) => !!word && (word in COLORS || HEX_COLOR.test(word));
 
 /** The colour of `hl` / `hl=colour` (null when absent); unknown colours are reported. */
 function highlightOf(opts, flags, line, errors) {
@@ -327,3 +330,16 @@ const num = (v, fallback) => {
   return Number.isFinite(n) ? n : fallback;
 };
 const truthy = (v) => v !== undefined && v !== 'false' && v !== 'no' && v !== '0' && v !== 'off';
+
+const MAX_TICKS = 400;
+/** Multiples of `step` in from..to (at most MAX_TICKS, whatever the numbers). */
+function tickValues(from, to, step) {
+  const first = Math.ceil(from / step - 1e-9);
+  const out = [];
+  for (let k = 0; k <= MAX_TICKS; k++) {
+    const v = (first + k) * step;
+    if (!(v <= to + step * 1e-9)) break;
+    out.push(v);
+  }
+  return out;
+}

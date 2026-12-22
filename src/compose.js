@@ -25,6 +25,15 @@ const DEFAULT_RENDER = {
   listFill: 'light',
 };
 
+/** `background=` → an SVG paint, null for transparent, undefined when it is no colour. */
+function backgroundOf(name) {
+  if (/^(transparent|none)$/i.test(name)) return null;
+  if (name in COLORS) return COLORS[name].fill;
+  if (HEX_COLOR.test(name)) return name;
+  const known = typeof CSS !== 'undefined' && CSS.supports ? CSS.supports('color', name) : true;
+  return known && /^[a-z]+$/i.test(name) ? name : undefined;
+}
+
 /**
  * Render figure source. Returns { svg, width, height, errors, hits, empty }.
  * `hits` lists draggable graph nodes in SVG pixel coordinates.
@@ -205,10 +214,14 @@ function renderFigure(source, settings = {}, { embedSource = false } = {}) {
   const pad = num(o.padding, Math.round(size * 0.6));
   const W = Math.ceil(maxX - minX + pad * 2);
   const H = Math.ceil(maxY - minY + pad * 2);
-  const bg = o.background || conf.background;
+  let bg = backgroundOf(o.background || conf.background);
+  if (bg === undefined) {
+    errors.push({ line: fig.line || 1, msg: `figure background=${o.background}: unknown colour`, warn: true });
+    bg = backgroundOf(conf.background);
+  }
   const offX = pad - minX;
   const offY = pad - minY;
-  const out = svg.toString({ width: W, height: H, background: bg === 'transparent' ? null : bg, padding: [offX, offY], source: embedSource ? source : null });
+  const out = svg.toString({ width: W, height: H, background: bg, padding: [offX, offY], source: embedSource ? source : null });
   hits.forEach((h) => { h.x += offX; h.y += offY; h.ox += offX; h.oy += offY; });
   return { svg: out, width: W, height: H, errors: errors.sort((a, b) => a.line - b.line), hits, empty: !fig.blocks.length };
 }

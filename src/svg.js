@@ -5,7 +5,7 @@
  * the exporters and Node tests.
  */
 
-const COLORS = {
+const COLORS = dict({
   white: { fill: '#ffffff', text: '#000000' },
   none: { fill: 'none', text: '#000000' },
   light: { fill: '#e6e6e6', text: '#000000' },
@@ -24,16 +24,19 @@ const COLORS = {
   orange: { fill: '#f0a04b', text: '#000000' },
   tan: { fill: '#e9dcc0', text: '#000000' },
   purple: { fill: '#7b55a8', text: '#ffffff' },
-};
-const STROKES = {
+});
+const STROKES = dict({
   black: '#000000', gray: '#8c8c8c', grey: '#8c8c8c', light: '#bdbdbd', red: '#c8202f', blue: '#2f6db5', green: '#2e8b57', orange: '#e07b1a', purple: '#7b55a8', white: '#ffffff',
-};
+});
+
+/** #rgb, #rgba, #rrggbb or #rrggbbaa. */
+const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
 /** Resolve a colour word or #hex into { fill, text }. */
 function colorOf(name, fallback = 'white') {
   if (!name) return COLORS[fallback] || COLORS.white;
   if (COLORS[name]) return COLORS[name];
-  if (/^#[0-9a-f]{3,8}$/i.test(name)) return { fill: name, text: luminance(name) < 0.45 ? '#ffffff' : '#000000' };
+  if (HEX_COLOR.test(name)) return { fill: name, text: luminance(name) < 0.45 ? '#ffffff' : '#000000' };
   return COLORS[fallback] || COLORS.white;
 }
 
@@ -41,14 +44,14 @@ function strokeOf(name, fallback = '#000000') {
   if (!name) return fallback;
   if (STROKES[name]) return STROKES[name];
   if (COLORS[name]) return COLORS[name].fill;
-  if (/^#[0-9a-f]{3,8}$/i.test(name)) return name;
+  if (HEX_COLOR.test(name)) return name;
   return fallback;
 }
 
 /** Colour of a highlight band: strong enough to be seen, light enough for a black line on top. */
-const BANDS = {
+const BANDS = dict({
   lightblue: '#93cfec', blue: '#8db3e2', orange: '#f2ad73', red: '#f0a0a6', green: '#9ed4b2', gray: '#a8a8a8', grey: '#a8a8a8', light: '#cfcfcf', shade: '#bdbdbd', purple: '#c3afe0', black: '#8c8c8c', dark: '#8c8c8c',
-};
+});
 const bandOf = (name) => BANDS[name] || colorOf(name, 'lightblue').fill;
 
 function luminance(hex) {
@@ -58,7 +61,9 @@ function luminance(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// Control characters and lone surrogates are not allowed in XML: one would make the whole SVG unreadable.
+const xmlSafe = (s) => String(s).replace(/[\p{Cc}\p{Cs}\uFFFE\uFFFF]/gu, (c) => ('\t\n\r'.includes(c) ? c : ''));
+const esc = (s) => xmlSafe(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const n2 = (v) => {
   const r = Math.round(v * 100) / 100;
   return Object.is(r, -0) ? '0' : String(r);

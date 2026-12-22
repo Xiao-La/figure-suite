@@ -348,6 +348,7 @@ class FigureModal extends Modal {
     const ta = this.textarea;
     ta.addEventListener('input', () => this.onInput());
     ta.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return; // Enter / Tab belong to the input method
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === 'Enter') {
         e.preventDefault();
@@ -556,6 +557,9 @@ class FigureModal extends Modal {
   }
 
   async build(format) {
+    // the preview lags behind fast typing: check the text as it is now
+    window.clearTimeout(this.timer);
+    this.render();
     const source = this.textarea.value;
     if (!source.trim() || (this.result && this.result.empty)) throw new Error('Nothing to export yet');
     return exportFigure(source, format, this.exportSettings(format));

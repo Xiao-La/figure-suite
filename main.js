@@ -265,6 +265,9 @@ class TTFont {
 /** Widest label (in font sizes) a circle node grows to fit before it turns into an ellipse. */
 const CIRCLE_MAX_W = 3.2;
 
+/** A lookup table without Object.prototype, so user words like `constructor` are never found in it. */
+const dict = (entries) => Object.assign(Object.create(null), entries);
+
 const FS = {
   fonts: null, // { r, i, b } TTFont instances
 };
@@ -372,7 +375,7 @@ const SYMBOLS = {
   '▷': { w: 0.778, d: `M0.13 ${A - 0.3}L0.65 ${A}L0.13 ${A + 0.3}Z`, ink: [A - 0.31, A + 0.31] },
 };
 
-const COMMANDS = {
+const COMMANDS = dict({
   alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
   vartheta: 'ϑ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'ϖ', rho: 'ρ',
   sigma: 'σ', varsigma: 'ς', tau: 'τ', upsilon: 'υ', phi: 'ϕ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω',
@@ -393,9 +396,9 @@ const COMMANDS = {
   Longrightarrow: '⟹', longrightarrow: '⟶', longmapsto: '↦',
   oplus: '⊕', otimes: '⊗', odot: '⊙', sqcup: '⊔', sqcap: '⊓', uplus: '⊎', setminus: '∖', bullet: '∙',
   triangleleft: '◁', lhd: '◁', triangleright: '▷', rhd: '▷', Box: '□', Diamond: '◇', blacksquare: '■', qed: '■',
-};
+});
 /* Accents drawn above a body: path in em, x centred on 0, y = 0 at the accent's base. */
-const ACCENTS = {
+const ACCENTS = dict({
   hat: { d: () => 'M-0.13 0L0 -0.13L0.13 0', h: 0.13 },
   widehat: { d: (w) => `M${-w} 0L0 -0.13L${w} 0`, h: 0.13, wide: 0.2 },
   check: { d: () => 'M-0.13 -0.13L0 0L0.13 -0.13', h: 0.13 },
@@ -405,7 +408,7 @@ const ACCENTS = {
   overrightarrow: { d: (w) => `M${-w} -0.06H${w}M${w - 0.08} -0.12L${w} -0.06L${w - 0.08} 0`, h: 0.12, wide: 0.17 },
   dot: { dots: 'M0 -0.05h0.001', h: 0.1 },
   ddot: { dots: 'M-0.09 -0.05h0.001M0.09 -0.05h0.001', h: 0.1 },
-};
+});
 const letterMap = (special, base, lower) => (ch) => {
   if (special[ch]) return special[ch];
   if (/[A-Z]/.test(ch)) return String.fromCodePoint(base + ch.charCodeAt(0) - 65);
@@ -415,7 +418,7 @@ const letterMap = (special, base, lower) => (ch) => {
 const DOUBLE_STRUCK = letterMap({ C: 'ℂ', H: 'ℍ', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ', 1: '𝟙' }, 0x1d538, 0x1d552);
 const SCRIPT = letterMap({ B: 'ℬ', E: 'ℰ', F: 'ℱ', H: 'ℋ', I: 'ℐ', L: 'ℒ', M: 'ℳ', R: 'ℛ' }, 0x1d49c, 0);
 const OPERATOR_NAMES = new Set(['log', 'lg', 'ln', 'min', 'max', 'exp', 'sin', 'cos', 'tan', 'mod', 'gcd', 'lim', 'det', 'deg', 'Pr', 'argmin', 'argmax', 'sup', 'inf', 'poly', 'polylog', 'rank', 'dim', 'ker']);
-const SPACES = { ',': 0.167, ':': 0.222, '>': 0.222, ';': 0.278, ' ': 0.333, quad: 1, qquad: 2, '!': -0.167, enspace: 0.5 };
+const SPACES = dict({ ',': 0.167, ':': 0.222, '>': 0.222, ';': 0.278, ' ': 0.333, quad: 1, qquad: 2, '!': -0.167, enspace: 0.5 });
 const BIN = new Set(['+', '−', '×', '·', '∪', '∩', '∧', '∨', '∘', '±', '÷', '∗', '⊕', '⊗', '⊙', '⊔', '⊓', '⊎', '∖', '∙', '◁', '▷']);
 const REL = new Set(['=', '<', '>', '≤', '≥', '≠', '≡', '∼', '≈', '←', '→', '↔', '⇒', '⇔', '↦', '∈', '∉', '⊂', '⊆', '∣',
   '⊃', '⊇', '⊑', '⊒', '⊢', '⊣', '⊨', '≺', '≻', '⪯', '⪰', '≪', '≫', '∝', '≜', '≔', '∤', '↪', '⇝', '⇐', '⟹', '⟶']);
@@ -458,6 +461,16 @@ function unknownCommands(text) {
   return out;
 }
 
+/** One emoji with its joiners, variation selectors and skin tones. */
+const EMOJI_AT = /^\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*/u;
+/** The character at s[i]: a whole code point, or a whole emoji. */
+function charAt(s, i) {
+  const code = s.codePointAt(i);
+  if (code < 0x2190) return s[i];
+  const emoji = s.slice(i, i + 24).match(EMOJI_AT);
+  return emoji ? emoji[0] : String.fromCodePoint(code);
+}
+
 function parseLabel(src, mode = 'math') {
   // \( \) are LaTeX's other way to write $ $
   const s = String(src).replace(/\\[()]/g, '$');
@@ -467,7 +480,7 @@ function parseLabel(src, mode = 'math') {
     while (s[i] === ' ') i++;
     if (s[i] === '{') { i++; return list(m, '}', st); }
     if (s[i] === '\\') { const out = []; command(out, m, st); return out; }
-    if (i < s.length) { const ch = s[i++]; return [charAtom(ch, m, st)]; }
+    if (i < s.length) { const ch = charAt(s, i); i += ch.length; return [charAtom(ch, m, st)]; }
     return [];
   };
 
@@ -524,7 +537,7 @@ function parseLabel(src, mode = 'math') {
   function list(m, stop, st) {
     const out = [];
     while (i < s.length) {
-      const ch = s[i];
+      const ch = charAt(s, i);
       if (stop && ch === stop) { i++; return out; }
       if (ch === '\\') { command(out, m, st); continue; }
       if (ch === '{') { i++; out.push({ t: 'g', a: list(m, '}', st) }); continue; }
@@ -586,7 +599,7 @@ function parseLabel(src, mode = 'math') {
         const v = s.slice(i).match(/^[A-Za-z](?:[_^](?:[A-Za-z0-9]|\{[^{}]*\}))+(?!\w)/);
         if (v) { i += v[0].length; out.push({ t: 'g', a: parseLabel(v[0], 'math') }); continue; }
       }
-      i++;
+      i += ch.length;
       if (m === 'text' && ch === '"') continue; // quotes only delimit text
       out.push(charAtom(ch, m, st));
     }
@@ -644,7 +657,7 @@ function charBox(ch, st) {
   }
   // fallback: system font text
   const code = ch.codePointAt(0);
-  const wide = code >= 0x2e80 && code <= 0xffff;   // CJK and other full-width text
+  const wide = (code >= 0x2e80 && code <= 0xffff) || code >= 0x1f000;   // CJK, emoji and other full-width text
   const mathLetter = /[ℂℍℕℙℚℝℤℬℰℱℋℐℒℳℛ]/.test(ch) || (code >= 0x1d400 && code <= 0x1d7ff);
   const w = ch === ' ' ? 0.333 : wide ? 1 : mathLetter ? 0.64 : /[il.,:;'|!]/.test(ch) ? 0.28 : /[mwMW]/.test(ch) ? 0.83 : 0.55;
   return { w, asc: 0.7, desc: wide ? 0.12 : 0.02, items: [{ k: 't', text: ch, x: 0, y: 0, s: 1, it: st === 'i', bold: st === 'b' }] };
@@ -857,7 +870,7 @@ FS.SYMBOLS = SYMBOLS;
  * the exporters and Node tests.
  */
 
-const COLORS = {
+const COLORS = dict({
   white: { fill: '#ffffff', text: '#000000' },
   none: { fill: 'none', text: '#000000' },
   light: { fill: '#e6e6e6', text: '#000000' },
@@ -876,16 +889,19 @@ const COLORS = {
   orange: { fill: '#f0a04b', text: '#000000' },
   tan: { fill: '#e9dcc0', text: '#000000' },
   purple: { fill: '#7b55a8', text: '#ffffff' },
-};
-const STROKES = {
+});
+const STROKES = dict({
   black: '#000000', gray: '#8c8c8c', grey: '#8c8c8c', light: '#bdbdbd', red: '#c8202f', blue: '#2f6db5', green: '#2e8b57', orange: '#e07b1a', purple: '#7b55a8', white: '#ffffff',
-};
+});
+
+/** #rgb, #rgba, #rrggbb or #rrggbbaa. */
+const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
 /** Resolve a colour word or #hex into { fill, text }. */
 function colorOf(name, fallback = 'white') {
   if (!name) return COLORS[fallback] || COLORS.white;
   if (COLORS[name]) return COLORS[name];
-  if (/^#[0-9a-f]{3,8}$/i.test(name)) return { fill: name, text: luminance(name) < 0.45 ? '#ffffff' : '#000000' };
+  if (HEX_COLOR.test(name)) return { fill: name, text: luminance(name) < 0.45 ? '#ffffff' : '#000000' };
   return COLORS[fallback] || COLORS.white;
 }
 
@@ -893,14 +909,14 @@ function strokeOf(name, fallback = '#000000') {
   if (!name) return fallback;
   if (STROKES[name]) return STROKES[name];
   if (COLORS[name]) return COLORS[name].fill;
-  if (/^#[0-9a-f]{3,8}$/i.test(name)) return name;
+  if (HEX_COLOR.test(name)) return name;
   return fallback;
 }
 
 /** Colour of a highlight band: strong enough to be seen, light enough for a black line on top. */
-const BANDS = {
+const BANDS = dict({
   lightblue: '#93cfec', blue: '#8db3e2', orange: '#f2ad73', red: '#f0a0a6', green: '#9ed4b2', gray: '#a8a8a8', grey: '#a8a8a8', light: '#cfcfcf', shade: '#bdbdbd', purple: '#c3afe0', black: '#8c8c8c', dark: '#8c8c8c',
-};
+});
 const bandOf = (name) => BANDS[name] || colorOf(name, 'lightblue').fill;
 
 function luminance(hex) {
@@ -910,7 +926,9 @@ function luminance(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// Control characters and lone surrogates are not allowed in XML: one would make the whole SVG unreadable.
+const xmlSafe = (s) => String(s).replace(/[\p{Cc}\p{Cs}\uFFFE\uFFFF]/gu, (c) => ('\t\n\r'.includes(c) ? c : ''));
+const esc = (s) => xmlSafe(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const n2 = (v) => {
   const r = Math.round(v * 100) / 100;
   return Object.is(r, -0) ? '0' : String(r);
@@ -1170,8 +1188,10 @@ function checkOpts(kind, opts, line, errors) {
       continue;
     }
     const allowed = OPT_VALUES[`${kind}.${k}`];
-    if (allowed && !allowed.includes(String(v).toLowerCase())) errors.push({ line, msg: `${kind} ${k}=${v}: expected ${allowed.join(' | ')}`, warn: true });
-    if (k in NUMERIC_OPTS && true) checkNumber(`${kind} ${k}`, v, NUMERIC_OPTS[k], line, errors);
+    // `shape=Box` means box: the drawing code compares lower-case words
+    if (allowed && allowed.includes(String(v).toLowerCase())) opts[k] = String(v).toLowerCase();
+    else if (allowed) errors.push({ line, msg: `${kind} ${k}=${v}: expected ${allowed.join(' | ')}`, warn: true });
+    if (k in NUMERIC_OPTS) checkNumber(`${kind} ${k}`, v, NUMERIC_OPTS[k], line, errors);
   }
 }
 
@@ -1212,7 +1232,8 @@ const DIRECTIVES = {
 
 /**
  * Split a line into tokens: whitespace separated, but quotes, (...), [...]
- * and {...} are kept whole. Returns [{ text, quoted }].
+ * and {...} are kept whole. Returns [{ text, quoted, start, end }]: the token
+ * is written at line.slice(start, end).
  */
 function tokenize(line) {
   const out = [];
@@ -1244,7 +1265,7 @@ function tokenize(line) {
       text += ch;
       i++;
     }
-    out.push({ text, quoted, start });
+    out.push({ text, quoted, start, end: i });
   }
   return out;
 }
@@ -1396,7 +1417,7 @@ function parsePoint(text) {
   return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
 }
 
-const isColor = (word) => !!word && (word in COLORS || /^#[0-9a-f]{3,8}$/i.test(word));
+const isColor = (word) => !!word && (word in COLORS || HEX_COLOR.test(word));
 
 /** The colour of `hl` / `hl=colour` (null when absent); unknown colours are reported. */
 function highlightOf(opts, flags, line, errors) {
@@ -1419,12 +1440,37 @@ const num = (v, fallback) => {
 };
 const truthy = (v) => v !== undefined && v !== 'false' && v !== 'no' && v !== '0' && v !== 'off';
 
+const MAX_TICKS = 400;
+/** Multiples of `step` in from..to (at most MAX_TICKS, whatever the numbers). */
+function tickValues(from, to, step) {
+  const first = Math.ceil(from / step - 1e-9);
+  const out = [];
+  for (let k = 0; k <= MAX_TICKS; k++) {
+    const v = (first + k) * step;
+    if (!(v <= to + step * 1e-9)) break;
+    out.push(v);
+  }
+  return out;
+}
+
 /*
  * Figure Suite — recorder + array / table / list / chains / text / arrow blocks.
  *
  * Each layout function returns { w, h, draw(svg, ox, oy), hits } where the
  * block occupies [ox, ox + w] × [oy, oy + h].
  */
+
+/** Colours of index ranges; the last one written wins. (Kept as ranges: `shade: 1..100000000` costs nothing.) */
+class RangeColors {
+  constructor() { this.ranges = []; }
+
+  add([from, to], color) { this.ranges.push({ from, to, color }); }
+
+  get(k) {
+    for (let i = this.ranges.length - 1; i >= 0; i--) if (k >= this.ranges[i].from && k <= this.ranges[i].to) return this.ranges[i].color;
+    return undefined;
+  }
+}
 
 /** Records draw operations with their bounding box, then replays them shifted. */
 class Rec {
@@ -1543,7 +1589,7 @@ function layoutArray(block, ctx, errors) {
     cells.push({ label: label === '_' ? '' : label, color });
   };
   for (const entry of block.data) tokenize(entry.text).forEach((t) => pushToken(t.text));
-  const shade = new Map();
+  const shade = new RangeColors();
   const ptrs = [];
   const spans = [];
   const bars = [];
@@ -1559,7 +1605,7 @@ function layoutArray(block, ctx, errors) {
       for (const t of toks) {
         const r = parseRange(t);
         if (!r) { errors.push({ line: d.line, msg: `Bad index range "${t}"` }); continue; }
-        for (let k = r[0]; k <= r[1]; k++) shade.set(k, color);
+        shade.add(r, color);
         refs.push([r[0], d.line], [r[1], d.line]);
       }
     } else if (d.name === 'ptr') {
@@ -1583,7 +1629,7 @@ function layoutArray(block, ctx, errors) {
       const args = splitArgs(tokenize(d.rest.replace(/->/g, ' -> ')));
       const p = args.pos;
       const at = p.indexOf('->');
-      if (at !== 1) { errors.push({ line: d.line, msg: 'arc: expected "i -> j [label]"' }); continue; }
+      if (at !== 1 || !Number.isFinite(num(p[0], NaN)) || !Number.isFinite(num(p[2], NaN))) { errors.push({ line: d.line, msg: 'arc: expected "i -> j [label]"' }); continue; }
       const flags = p.slice(3);
       refs.push([num(p[0], NaN), d.line], [num(p[2], NaN), d.line]);
       arcs.push({
@@ -1754,7 +1800,9 @@ function layoutTable(block, ctx, errors) {
         }
         if (!ref) { errors.push({ line: d.line, msg: `Bad cell "${t}" (use (r,c), (r1..r2,c), row=2 or col=3)` }); continue; }
         if (ref.rows[0] < start || ref.rows[1] > start + R - 1 || ref.cols[0] < start || ref.cols[1] > start + C - 1) errors.push({ line: d.line, msg: `Cell ${t} is outside rows ${start}..${start + R - 1}, cols ${start}..${start + C - 1}`, warn: true });
-        for (let r = ref.rows[0]; r <= ref.rows[1]; r++) for (let c = ref.cols[0]; c <= ref.cols[1]; c++) shade.set(`${r},${c}`, color);
+        const [r1, r2] = [Math.max(ref.rows[0], start), Math.min(ref.rows[1], start + R - 1)];
+        const [c1, c2] = [Math.max(ref.cols[0], start), Math.min(ref.cols[1], start + C - 1)];
+        for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) shade.set(`${r},${c}`, color);
       }
     } else if (d.name === 'arrow' || d.name === 'path') {
       const args = splitArgs(tokenize(d.rest.replace(/->/g, ' -> ')));
@@ -1926,13 +1974,13 @@ function layoutList(block, ctx, errors) {
     const { label, color } = splitColor(t.text);
     nodes.push({ label, color });
   });
-  const shade = new Map();
+  const shade = new RangeColors();
   let namesAt = 0;
   for (const d of block.directives) {
     const toks = tokenize(d.rest).map((t) => t.text);
     if (d.name === 'shade' || d.name === 'color') {
       const color = isColor(toks[toks.length - 1]) ? toks.pop() : 'shade';
-      toks.forEach((t) => { const r = parseRange(t); if (r) for (let k = r[0]; k <= r[1]; k++) shade.set(k, color); else errors.push({ line: d.line, msg: `Bad index "${t}"` }); });
+      toks.forEach((t) => { const r = parseRange(t); if (r) shade.add(r, color); else errors.push({ line: d.line, msg: `Bad index "${t}"` }); });
     } else if (d.name === 'names') {
       namesAt = Math.round(num(toks[0], 1));
       if (!(namesAt >= 1 && namesAt <= nodes.length)) errors.push({ line: d.line, msg: `names: node ${toks[0]} is outside 1..${nodes.length}`, warn: true });
@@ -2538,6 +2586,9 @@ function drawTreeNode(rec, n, ctx, keyW, R, o) {
 const EDGE_OPS = ['<->', '->', '<-', '--', '<', '>'];
 const NODE_SHAPES = ['circle', 'box', 'point', 'none', 'ellipse', 'double'];
 
+/** `label=x->y` is one option, not an edge inside it. */
+const GRAPH_OPT = /^(?:bend|label|color|width|loop|hl|highlight|at|left|right|above|below|fill|stroke|r)=/i;
+
 function parseGraph(block, errors) {
   const nodes = new Map();
   const order = [];
@@ -2558,7 +2609,7 @@ function parseGraph(block, errors) {
     const raw = tokenize(entry.text);
     const toks = [];
     for (const t of raw) {
-      if (t.quoted) { toks.push(t); continue; }
+      if (t.quoted || GRAPH_OPT.test(t.text)) { toks.push(t); continue; }
       t.text.split(/(<->|->|<-|--)/).filter((p) => p !== '').forEach((p) => toks.push({ text: p, quoted: false }));
     }
     const isEdge = toks.length >= 3 && !toks[1].quoted && EDGE_OPS.includes(toks[1].text);
@@ -3762,12 +3813,12 @@ function drawLinks(svg, fig, items, ctx, errors) {
 
 /* ---------------- expressions ---------------- */
 
-const PLOT_FUNCS = {
+const PLOT_FUNCS = dict({
   sqrt: Math.sqrt, lg: Math.log2, log: Math.log2, log2: Math.log2, ln: Math.log, log10: Math.log10,
   exp: Math.exp, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round,
   sin: Math.sin, cos: Math.cos, tan: Math.tan, min: Math.min, max: Math.max,
-};
-const PLOT_CONSTS = { e: Math.E, pi: Math.PI };
+});
+const PLOT_CONSTS = dict({ e: Math.E, pi: Math.PI });
 const PLOT_VARS = new Set(['n', 'x', 't', 'k']);
 
 /** Γ(z) by the Lanczos approximation (for n!). */
@@ -4068,9 +4119,7 @@ function layoutPlot(block, ctx, errors) {
   const autoTicks = (r, isX) => {
     if (isX && maxBars && !parseFloatRange(o.x)) return Array.from({ length: maxBars }, (_, k) => ({ v: k + 1, label: null }));
     const step = niceStep(r[1] - r[0]);
-    const out = [];
-    for (let v = Math.ceil(r[0] / step - 1e-9) * step; v <= r[1] + step * 1e-9; v += step) out.push({ v: Math.abs(v) < step * 1e-9 ? 0 : v, label: null });
-    return out;
+    return tickValues(r[0], r[1], step).map((v) => ({ v: Math.abs(v) < step * 1e-9 ? 0 : v, label: null }));
   };
   const xt = ticks.x || (showTicks ? autoTicks(xr, true) : []);
   const yt = ticks.y || (showTicks ? autoTicks(yr, false) : []);
@@ -4505,10 +4554,13 @@ function layoutTimeline(block, ctx, errors) {
   if (tk === 'none') tickVals = [];
   else if (tk === 'bounds' || (gantt && tk == null)) tickVals = [...new Set([from, to, ...segs.flatMap((s) => [s.a, s.b])])].filter((v) => v >= from && v <= to);
   else {
-    const step = tk != null && Number(tk) > 0 ? Number(tk) : niceStep(span, 8);
+    let step = tk != null && Number(tk) > 0 ? Number(tk) : niceStep(span, 8);
+    if (span / step > MAX_TICKS) {
+      errors.push({ line: block.line, msg: `timeline ticks=${tk}: more than ${MAX_TICKS} ticks; using a wider step`, warn: true });
+      step = niceStep(span, 8);
+    }
     if (tk != null && !(Number(tk) > 0)) errors.push({ line: block.line, msg: `timeline ticks=${tk}: expected a step, bounds or none`, warn: true });
-    tickVals = [];
-    for (let v = Math.ceil(from / step - 1e-9) * step; v <= to + step * 1e-9; v += step) tickVals.push(Math.abs(v) < 1e-9 ? 0 : Number(v.toPrecision(10)));
+    tickVals = tickValues(from, to, step).map((v) => (Math.abs(v) < 1e-9 ? 0 : Number(v.toPrecision(10))));
   }
   const axisY = gantt ? bottom : bottom + size * 0.5;
   if (!gantt) rec.connector(X(from), axisY, X(to) + size * 0.8, axisY, { end: true, width: lw });
@@ -4543,7 +4595,7 @@ function compileSetFormula(text, ids) {
   const s = String(text)
     .replace(/\\cap|∩/g, '&').replace(/\\cup|∪/g, '|').replace(/\\setminus|∖/g, '-')
     .replace(/\\overline\s*\{([^{}]*)\}/g, '~($1)').replace(/\\(bar|neg|lnot)/g, '~');
-  const toks = s.match(/[A-Za-z0-9_]+|[&|\-~!()']/g) || [];
+  const toks = s.match(/[\p{L}\p{N}_]+|[&|\-~!()']/gu) || [];
   let i = 0;
   const known = new Set(ids);
   function expr() {
@@ -4585,7 +4637,7 @@ function layoutSets(block, ctx, errors) {
   const size = ctx.size;
   const lw = ctx.lw;
   const o = block.opts;
-  const unit = num(o.unit, size * 3.4);
+  const unit = num(o.unit, 0) > 0 ? num(o.unit, 0) : size * 3.4;
   const sets = [];
   for (const entry of block.data) {
     const toks = tokenize(entry.text);
@@ -4729,8 +4781,8 @@ function layoutSets(block, ctx, errors) {
     svg.uid = (svg.uid || 0) + 1;
     const base = `fsset${svg.uid}`;
     regions.forEach((r, k) => {
-      const clipIds = r.inSets.map((q) => {
-        const id = `${base}c${k}${q.id.replace(/\W/g, '_')}`;
+      const clipIds = r.inSets.map((q, j) => {
+        const id = `${base}c${k}_${j}`;
         svg.defs.push(`<clipPath id="${id}">${ell(q, dx, dy, '')}</clipPath>`);
         return id;
       });
@@ -4832,6 +4884,15 @@ const DEFAULT_RENDER = {
   fill: '',
   listFill: 'light',
 };
+
+/** `background=` → an SVG paint, null for transparent, undefined when it is no colour. */
+function backgroundOf(name) {
+  if (/^(transparent|none)$/i.test(name)) return null;
+  if (name in COLORS) return COLORS[name].fill;
+  if (HEX_COLOR.test(name)) return name;
+  const known = typeof CSS !== 'undefined' && CSS.supports ? CSS.supports('color', name) : true;
+  return known && /^[a-z]+$/i.test(name) ? name : undefined;
+}
 
 /**
  * Render figure source. Returns { svg, width, height, errors, hits, empty }.
@@ -5013,10 +5074,14 @@ function renderFigure(source, settings = {}, { embedSource = false } = {}) {
   const pad = num(o.padding, Math.round(size * 0.6));
   const W = Math.ceil(maxX - minX + pad * 2);
   const H = Math.ceil(maxY - minY + pad * 2);
-  const bg = o.background || conf.background;
+  let bg = backgroundOf(o.background || conf.background);
+  if (bg === undefined) {
+    errors.push({ line: fig.line || 1, msg: `figure background=${o.background}: unknown colour`, warn: true });
+    bg = backgroundOf(conf.background);
+  }
   const offX = pad - minX;
   const offY = pad - minY;
-  const out = svg.toString({ width: W, height: H, background: bg === 'transparent' ? null : bg, padding: [offX, offY], source: embedSource ? source : null });
+  const out = svg.toString({ width: W, height: H, background: bg, padding: [offX, offY], source: embedSource ? source : null });
   hits.forEach((h) => { h.x += offX; h.y += offY; h.ox += offX; h.oy += offY; });
   return { svg: out, width: W, height: H, errors: errors.sort((a, b) => a.line - b.line), hits, empty: !fig.blocks.length };
 }
@@ -5044,26 +5109,57 @@ function setGraphPositions(source, blockIndex, positions) {
   const indentOf = (lineNo) => (lines[lineNo - 1].match(/^[ \t]*/) || [''])[0];
   const bodyIndent = block.body.length ? indentOf(block.body[0].line) : '  ';
   const coord = ([x, y]) => `(${fmtCoord(x)},${fmtCoord(y)})`;
+  // a name the parser would not read back as one plain word is quoted
+  const nameOf = (id) => (/^[\p{L}\p{N}_.'^]+$/u.test(id) ? id : `"${id}"`);
   const missing = [];
   for (const [id, pos] of positions) {
     const node = g.nodes.get(id);
     if (!node) continue;
-    if (!node.line) { missing.push(`${bodyIndent}${id} at=${coord(pos)}`); continue; }
-    const k = node.line - 1;
-    let text = lines[k];
-    const atRe = /(\sat=)\(\s*-?[\d.]+\s*,\s*-?[\d.]+\s*\)/;
-    const bareRe = /(\s)\(\s*-?[\d.]+\s*,\s*-?[\d.]+\s*\)(?=\s|$)/;
-    if (atRe.test(text)) text = text.replace(atRe, `$1${coord(pos)}`);
-    else if (bareRe.test(text)) text = text.replace(bareRe, `$1${coord(pos)}`);
-    else {
-      // insert right after the id (keeps the line readable)
-      const m = text.match(/^([ \t]*)(\S+)/);
-      text = m ? `${m[1]}${m[2]} ${coord(pos)}${text.slice(m[0].length)}` : text;
-    }
-    lines[k] = text;
+    if (!node.line) { missing.push(`${bodyIndent}${nameOf(id)} ${coord(pos)}`); continue; }
+    const text = lines[node.line - 1];
+    // tokens, so that "(1,2)" in a quoted label or a comment is left alone
+    const toks = tokenize(stripComment(text));
+    if (!toks.length) continue;
+    const plain = toks.slice(1).filter((t) => !t.quoted);
+    const at = plain.filter((t) => /^at=/i.test(t.text)).pop();
+    const bare = plain.filter((t) => parsePoint(t.text)).pop();
+    const put = (from, to, s) => { lines[node.line - 1] = text.slice(0, from) + s + text.slice(to); };
+    if (at) put(at.start, at.end, `at=${coord(pos)}`);
+    else if (bare) put(bare.start, bare.end, coord(pos));
+    else put(toks[0].end, toks[0].end, ` ${coord(pos)}`); // right after the id keeps the line readable
   }
-  if (missing.length) lines.splice(block.line, 0, ...missing.map((l) => l.replace(/ at=/, ' ')));
+  if (missing.length) lines.splice(block.line, 0, ...missing);
   return lines.join('\n');
+}
+
+/* ---------------- embeds in notes ---------------- */
+
+// Inside a table the pipe is escaped: ![[a.png\|300]]. A Markdown target may be
+// in <…> or contain balanced parentheses.
+const MD_TARGET = '(?:<([^<>\\n]+)>|((?:[^()\\s<>]|\\([^()\\s]*\\))+))';
+/** Groups: 1 wikilink target, 2 #subpath, 3 alias; 4 alt text, 5 <target>, 6 target. */
+const EMBED_RE = new RegExp(`!\\[\\[([^\\]|#]+?)(#[^\\]|]*?)?(?:\\\\?\\|([^\\]]*))?\\]\\]|!\\[([^\\]]*)\\]\\(${MD_TARGET}(?:\\s+"[^"]*")?\\)`, 'g');
+
+/** Markdown targets are URL-encoded; a stray % must not break anything. */
+function decodeTarget(target) {
+  try { return decodeURIComponent(target); } catch (e) { return target; }
+}
+
+/** `link` (from Obsidian, with or without the leading "!") as an embed `width` pixels wide ('' = no width). */
+function embedWithWidth(link, width, name) {
+  const embed = link.startsWith('!') ? link : `!${link}`;
+  if (!width) return embed;
+  if (embed.startsWith('![[')) return embed.replace(/\]\]$/, `|${width}]]`);
+  return embed.replace(/^!\[([^\]]*)\]/, (m, alt) => `![${alt || name}|${width}]`);
+}
+
+/** Change |oldWidth to |width in every embed whose target `isFigure` accepts. */
+function rewriteWidths(text, isFigure, oldWidth, width) {
+  const same = (w) => Math.abs(Number(w) - oldWidth) <= 1;
+  return text
+    .replace(/(!\[\[([^\]|#]+?)(?:#[^\]|]*?)?\\?\|)(\d+)\]\]/g, (m, head, target, w) => (same(w) && isFigure(target) ? `${head}${width}]]` : m))
+    .replace(new RegExp(`(!\\[[^\\]|]*\\|)(\\d+)(\\]\\(${MD_TARGET}(?:\\s+"[^"]*")?\\))`, 'g'), (m, head, w, tail, angled, bare) => (
+      same(w) && isFigure(decodeTarget(angled || bare)) ? `${head}${width}${tail}` : m));
 }
 
 /*
@@ -6607,6 +6703,7 @@ class FigureModal extends Modal {
     const ta = this.textarea;
     ta.addEventListener('input', () => this.onInput());
     ta.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return; // Enter / Tab belong to the input method
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === 'Enter') {
         e.preventDefault();
@@ -6815,6 +6912,9 @@ class FigureModal extends Modal {
   }
 
   async build(format) {
+    // the preview lags behind fast typing: check the text as it is now
+    window.clearTimeout(this.timer);
+    this.render();
     const source = this.textarea.value;
     if (!source.trim() || (this.result && this.result.empty)) throw new Error('Nothing to export yet');
     return exportFigure(source, format, this.exportSettings(format));
@@ -6906,8 +7006,6 @@ const DEFAULT_SETTINGS = {
   draft: '',
   helpLanguage: 'auto',
 };
-
-const EMBED_RE = /!\[\[([^\]|#]+)(#[^\]|]*)?(?:\|([^\]]*))?\]\]|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 
 class FigureSuitePlugin extends Plugin {
   async onload() {
@@ -7061,15 +7159,27 @@ class FigureSuitePlugin extends Plugin {
   saveDraft(text) {
     this.settings.draft = text;
     window.clearTimeout(this.draftTimer);
-    this.draftTimer = window.setTimeout(() => this.saveSettings(), 500);
+    this.draftTimer = window.setTimeout(() => { this.draftTimer = null; this.saveSettings(); }, 500);
   }
 
   onunload() {
-    document.querySelectorAll('.fs-edit-btn, .fs-edit-action').forEach((b) => b.remove());
-    document.querySelectorAll('.fs-has-edit').forEach((e) => e.removeClass('fs-has-edit'));
+    if (this.draftTimer) {
+      window.clearTimeout(this.draftTimer);
+      this.saveSettings();
+    }
+    for (const doc of this.openDocuments()) {
+      doc.querySelectorAll('.fs-edit-btn, .fs-edit-action').forEach((b) => b.remove());
+      doc.querySelectorAll('.fs-has-edit').forEach((e) => e.removeClass('fs-has-edit'));
+    }
   }
 
-  /** Fonts are only needed for drawing, so they load on first use. */
+  /** The main window's document and those of pop-out windows. */
+  openDocuments() {
+    const docs = new Set([document]);
+    this.app.workspace.iterateAllLeaves((leaf) => { if (leaf.view && leaf.view.containerEl) docs.add(leaf.view.containerEl.ownerDocument); });
+    return docs;
+  }
+
   /** Fonts travel inside main.js (src/fontdata.js); decode them on first use. */
   async loadFonts() {
     if (FS.fonts) return;
@@ -7152,12 +7262,7 @@ class FigureSuitePlugin extends Plugin {
   /** Embed link for a new figure file; PNGs get |width so they show at 1× size. */
   embedLink(file, notePath, out) {
     const width = this.settings.insertWidth && out.ext === 'png' && out.scale !== 1 ? String(Math.round(out.width)) : '';
-    let link = this.app.fileManager.generateMarkdownLink(file, notePath);
-    if (width) {
-      if (link.startsWith('[[')) link = link.replace(/\]\]$/, `|${width}]]`);
-      else link = link.replace(/^\[([^\]]*)\]/, (m, alt) => `[${alt || file.basename}|${width}]`);
-    }
-    return link.startsWith('!') ? link : `!${link}`;
+    return embedWithWidth(this.app.fileManager.generateMarkdownLink(file, notePath), width, file.basename);
   }
 
   /** The figure embed under the cursor (or the only one on the line). */
@@ -7167,9 +7272,7 @@ class FigureSuitePlugin extends Plugin {
     const line = editor.getLine(cur.line);
     const found = [];
     for (const m of line.matchAll(EMBED_RE)) {
-      let target = m[1] || m[5] || '';
-      // markdown links are URL-encoded; a stray % must not break the editor menu
-      if (!m[1]) try { target = decodeURIComponent(target); } catch (e) { /* keep raw */ }
+      const target = m[1] || decodeTarget(m[5] || m[6] || '');
       const file = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(target), noteFile.path);
       if (file && ['png', 'svg'].includes(file.extension)) found.push({ file, from: m.index, to: m.index + m[0].length });
     }
@@ -7186,17 +7289,8 @@ class FigureSuitePlugin extends Plugin {
     if (out.ext !== 'png' || !oldWidth) return;
     const width = Math.round(out.width);
     if (width === oldWidth) return;
-    const rewrite = (text, notePath) => text
-      .replace(/!\[\[([^\]|#]+)(#[^\]|]*)?\|(\d+)\]\]/g, (m, target, sub, w) => {
-        const f = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(target), notePath);
-        return f === file && Math.abs(Number(w) - oldWidth) <= 1 ? `![[${target}${sub || ''}|${width}]]` : m;
-      })
-      .replace(/!\[([^\]|]*)\|(\d+)\]\(([^)\s]+)\)/g, (m, alt, w, target) => {
-        let path = target;
-        try { path = decodeURIComponent(target); } catch (e) { /* keep raw */ }
-        const f = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(path), notePath);
-        return f === file && Math.abs(Number(w) - oldWidth) <= 1 ? `![${alt}|${width}](${target})` : m;
-      });
+    const rewrite = (text, notePath) => rewriteWidths(text, (target) => (
+      this.app.metadataCache.getFirstLinkpathDest(getLinkpath(target), notePath) === file), oldWidth, width);
     const linked = Object.entries(this.app.metadataCache.resolvedLinks || {}).filter(([, to]) => to && to[file.path]).map(([p]) => p);
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     for (const notePath of linked) {
@@ -7224,10 +7318,8 @@ class FigureSuitePlugin extends Plugin {
   refreshEmbeds(file) {
     const base = this.app.vault.getResourcePath(file).split('?')[0];
     const run = () => {
-      const docs = new Set([document]);
-      this.app.workspace.iterateAllLeaves((leaf) => { if (leaf.view && leaf.view.containerEl) docs.add(leaf.view.containerEl.ownerDocument); });
       const fresh = `${base}?${Date.now()}`;
-      for (const doc of docs) {
+      for (const doc of this.openDocuments()) {
         for (const img of doc.querySelectorAll('img')) {
           const src = img.getAttribute('src') || '';
           if (src.split('?')[0] === base) img.setAttribute('src', fresh);

@@ -13,6 +13,9 @@
 /** Widest label (in font sizes) a circle node grows to fit before it turns into an ellipse. */
 const CIRCLE_MAX_W = 3.2;
 
+/** A lookup table without Object.prototype, so user words like `constructor` are never found in it. */
+const dict = (entries) => Object.assign(Object.create(null), entries);
+
 const FS = {
   fonts: null, // { r, i, b } TTFont instances
 };
@@ -120,7 +123,7 @@ const SYMBOLS = {
   '▷': { w: 0.778, d: `M0.13 ${A - 0.3}L0.65 ${A}L0.13 ${A + 0.3}Z`, ink: [A - 0.31, A + 0.31] },
 };
 
-const COMMANDS = {
+const COMMANDS = dict({
   alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
   vartheta: 'ϑ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'ϖ', rho: 'ρ',
   sigma: 'σ', varsigma: 'ς', tau: 'τ', upsilon: 'υ', phi: 'ϕ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω',
@@ -141,9 +144,9 @@ const COMMANDS = {
   Longrightarrow: '⟹', longrightarrow: '⟶', longmapsto: '↦',
   oplus: '⊕', otimes: '⊗', odot: '⊙', sqcup: '⊔', sqcap: '⊓', uplus: '⊎', setminus: '∖', bullet: '∙',
   triangleleft: '◁', lhd: '◁', triangleright: '▷', rhd: '▷', Box: '□', Diamond: '◇', blacksquare: '■', qed: '■',
-};
+});
 /* Accents drawn above a body: path in em, x centred on 0, y = 0 at the accent's base. */
-const ACCENTS = {
+const ACCENTS = dict({
   hat: { d: () => 'M-0.13 0L0 -0.13L0.13 0', h: 0.13 },
   widehat: { d: (w) => `M${-w} 0L0 -0.13L${w} 0`, h: 0.13, wide: 0.2 },
   check: { d: () => 'M-0.13 -0.13L0 0L0.13 -0.13', h: 0.13 },
@@ -153,7 +156,7 @@ const ACCENTS = {
   overrightarrow: { d: (w) => `M${-w} -0.06H${w}M${w - 0.08} -0.12L${w} -0.06L${w - 0.08} 0`, h: 0.12, wide: 0.17 },
   dot: { dots: 'M0 -0.05h0.001', h: 0.1 },
   ddot: { dots: 'M-0.09 -0.05h0.001M0.09 -0.05h0.001', h: 0.1 },
-};
+});
 const letterMap = (special, base, lower) => (ch) => {
   if (special[ch]) return special[ch];
   if (/[A-Z]/.test(ch)) return String.fromCodePoint(base + ch.charCodeAt(0) - 65);
@@ -163,7 +166,7 @@ const letterMap = (special, base, lower) => (ch) => {
 const DOUBLE_STRUCK = letterMap({ C: 'ℂ', H: 'ℍ', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ', 1: '𝟙' }, 0x1d538, 0x1d552);
 const SCRIPT = letterMap({ B: 'ℬ', E: 'ℰ', F: 'ℱ', H: 'ℋ', I: 'ℐ', L: 'ℒ', M: 'ℳ', R: 'ℛ' }, 0x1d49c, 0);
 const OPERATOR_NAMES = new Set(['log', 'lg', 'ln', 'min', 'max', 'exp', 'sin', 'cos', 'tan', 'mod', 'gcd', 'lim', 'det', 'deg', 'Pr', 'argmin', 'argmax', 'sup', 'inf', 'poly', 'polylog', 'rank', 'dim', 'ker']);
-const SPACES = { ',': 0.167, ':': 0.222, '>': 0.222, ';': 0.278, ' ': 0.333, quad: 1, qquad: 2, '!': -0.167, enspace: 0.5 };
+const SPACES = dict({ ',': 0.167, ':': 0.222, '>': 0.222, ';': 0.278, ' ': 0.333, quad: 1, qquad: 2, '!': -0.167, enspace: 0.5 });
 const BIN = new Set(['+', '−', '×', '·', '∪', '∩', '∧', '∨', '∘', '±', '÷', '∗', '⊕', '⊗', '⊙', '⊔', '⊓', '⊎', '∖', '∙', '◁', '▷']);
 const REL = new Set(['=', '<', '>', '≤', '≥', '≠', '≡', '∼', '≈', '←', '→', '↔', '⇒', '⇔', '↦', '∈', '∉', '⊂', '⊆', '∣',
   '⊃', '⊇', '⊑', '⊒', '⊢', '⊣', '⊨', '≺', '≻', '⪯', '⪰', '≪', '≫', '∝', '≜', '≔', '∤', '↪', '⇝', '⇐', '⟹', '⟶']);
@@ -206,6 +209,16 @@ function unknownCommands(text) {
   return out;
 }
 
+/** One emoji with its joiners, variation selectors and skin tones. */
+const EMOJI_AT = /^\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*/u;
+/** The character at s[i]: a whole code point, or a whole emoji. */
+function charAt(s, i) {
+  const code = s.codePointAt(i);
+  if (code < 0x2190) return s[i];
+  const emoji = s.slice(i, i + 24).match(EMOJI_AT);
+  return emoji ? emoji[0] : String.fromCodePoint(code);
+}
+
 function parseLabel(src, mode = 'math') {
   // \( \) are LaTeX's other way to write $ $
   const s = String(src).replace(/\\[()]/g, '$');
@@ -215,7 +228,7 @@ function parseLabel(src, mode = 'math') {
     while (s[i] === ' ') i++;
     if (s[i] === '{') { i++; return list(m, '}', st); }
     if (s[i] === '\\') { const out = []; command(out, m, st); return out; }
-    if (i < s.length) { const ch = s[i++]; return [charAtom(ch, m, st)]; }
+    if (i < s.length) { const ch = charAt(s, i); i += ch.length; return [charAtom(ch, m, st)]; }
     return [];
   };
 
@@ -272,7 +285,7 @@ function parseLabel(src, mode = 'math') {
   function list(m, stop, st) {
     const out = [];
     while (i < s.length) {
-      const ch = s[i];
+      const ch = charAt(s, i);
       if (stop && ch === stop) { i++; return out; }
       if (ch === '\\') { command(out, m, st); continue; }
       if (ch === '{') { i++; out.push({ t: 'g', a: list(m, '}', st) }); continue; }
@@ -334,7 +347,7 @@ function parseLabel(src, mode = 'math') {
         const v = s.slice(i).match(/^[A-Za-z](?:[_^](?:[A-Za-z0-9]|\{[^{}]*\}))+(?!\w)/);
         if (v) { i += v[0].length; out.push({ t: 'g', a: parseLabel(v[0], 'math') }); continue; }
       }
-      i++;
+      i += ch.length;
       if (m === 'text' && ch === '"') continue; // quotes only delimit text
       out.push(charAtom(ch, m, st));
     }
@@ -392,7 +405,7 @@ function charBox(ch, st) {
   }
   // fallback: system font text
   const code = ch.codePointAt(0);
-  const wide = code >= 0x2e80 && code <= 0xffff;   // CJK and other full-width text
+  const wide = (code >= 0x2e80 && code <= 0xffff) || code >= 0x1f000;   // CJK, emoji and other full-width text
   const mathLetter = /[ℂℍℕℙℚℝℤℬℰℱℋℐℒℳℛ]/.test(ch) || (code >= 0x1d400 && code <= 0x1d7ff);
   const w = ch === ' ' ? 0.333 : wide ? 1 : mathLetter ? 0.64 : /[il.,:;'|!]/.test(ch) ? 0.28 : /[mwMW]/.test(ch) ? 0.83 : 0.55;
   return { w, asc: 0.7, desc: wide ? 0.12 : 0.02, items: [{ k: 't', text: ch, x: 0, y: 0, s: 1, it: st === 'i', bold: st === 'b' }] };

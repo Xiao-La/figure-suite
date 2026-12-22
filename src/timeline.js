@@ -112,10 +112,13 @@ function layoutTimeline(block, ctx, errors) {
   if (tk === 'none') tickVals = [];
   else if (tk === 'bounds' || (gantt && tk == null)) tickVals = [...new Set([from, to, ...segs.flatMap((s) => [s.a, s.b])])].filter((v) => v >= from && v <= to);
   else {
-    const step = tk != null && Number(tk) > 0 ? Number(tk) : niceStep(span, 8);
+    let step = tk != null && Number(tk) > 0 ? Number(tk) : niceStep(span, 8);
+    if (span / step > MAX_TICKS) {
+      errors.push({ line: block.line, msg: `timeline ticks=${tk}: more than ${MAX_TICKS} ticks; using a wider step`, warn: true });
+      step = niceStep(span, 8);
+    }
     if (tk != null && !(Number(tk) > 0)) errors.push({ line: block.line, msg: `timeline ticks=${tk}: expected a step, bounds or none`, warn: true });
-    tickVals = [];
-    for (let v = Math.ceil(from / step - 1e-9) * step; v <= to + step * 1e-9; v += step) tickVals.push(Math.abs(v) < 1e-9 ? 0 : Number(v.toPrecision(10)));
+    tickVals = tickValues(from, to, step).map((v) => (Math.abs(v) < 1e-9 ? 0 : Number(v.toPrecision(10))));
   }
   const axisY = gantt ? bottom : bottom + size * 0.5;
   if (!gantt) rec.connector(X(from), axisY, X(to) + size * 0.8, axisY, { end: true, width: lw });

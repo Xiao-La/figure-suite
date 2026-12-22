@@ -11,7 +11,7 @@ const ENGINE = ['fontdata.js', 'font.js', 'mathtext.js', 'svg.js', 'parse.js', '
 function loadEngine() {
   const code = ENGINE.filter((f) => fs.existsSync(path.join(root, 'src', f)))
     .map((f) => fs.readFileSync(path.join(root, 'src', f), 'utf8')).join('\n');
-  const api = new Function(`${code}\nreturn { FONT_DATA, FS, TTFont, renderFigure, parseFigure, tokenize, typeset, parseLabel, setGraphPositions, pngWithSource, extractSource, pngCssWidth, pngScale, svgSize, templates: TEMPLATES, help: HELP, helpText, compileExpr, shapeBoundary, parseLinkSpec, compileSetFormula, LAYOUTS, SVG };`)();
+  const api = new Function(`${code}\nreturn { FONT_DATA, FS, TTFont, renderFigure, parseFigure, tokenize, typeset, parseLabel, setGraphPositions, pngWithSource, extractSource, pngCssWidth, pngScale, svgSize, templates: TEMPLATES, help: HELP, helpText, compileExpr, shapeBoundary, parseLinkSpec, compileSetFormula, LAYOUTS, SVG, EMBED_RE, embedWithWidth, rewriteWidths };`)();
   // the subset fonts that ship inside main.js
   const font = (key) => new api.TTFont(new Uint8Array(Buffer.from(api.FONT_DATA[key], 'base64')));
   api.FS.fonts = { r: font('r'), i: font('i'), b: font('b') };

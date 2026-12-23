@@ -7696,6 +7696,9 @@ class FigureModal extends Modal {
     this.previewEl = right.createDiv('fs-preview');
     if (this.settings.background === 'transparent') this.previewEl.addClass('fs-transparent');
     this.paper = this.previewEl.createDiv('fs-paper');
+    // The drawing has a shadow root: theme rules like `svg * { rx: 0 }` (meant for icons) stay out,
+    // and the browser need not match thousands of theme rules against every glyph of a big figure.
+    this.canvas = this.paper.createDiv('fs-canvas').attachShadow({ mode: 'open' });
     this.statusEl = right.createDiv('fs-status');
     this.noteEl = right.createDiv('fs-note');
     this.noteEl.hide();
@@ -8060,16 +8063,22 @@ class FigureModal extends Modal {
       return;
     }
     this.result = res;
-    const doc = new DOMParser().parseFromString(res.svg, 'image/svg+xml');
-    const svg = document.importNode(doc.documentElement, true);
-    this.paper.empty();
+    this.paper.querySelector('.fs-empty')?.remove();
     if (res.empty) {
+      this.canvas.replaceChildren();
+      this.drawn = null;
       this.paper.addClass('is-empty');
       this.paper.createDiv({ cls: 'fs-empty', text: T('Type a block (array, table, tree, graph, list, chains…) or pick a template.') });
     } else {
       this.paper.removeClass('is-empty');
-      this.paper.appendChild(svg);
-      this.svgEl = svg;
+      if (res.svg !== this.drawn) { // a comment or a blank line changes nothing
+        const doc = new DOMParser().parseFromString(res.svg, 'image/svg+xml');
+        const svg = document.importNode(doc.documentElement, true);
+        svg.setAttribute('display', 'block');
+        this.canvas.replaceChildren(svg);
+        this.svgEl = svg;
+        this.drawn = res.svg;
+      }
       if (!this.userZoomed && !this.drag) this.fit(true); else this.applyZoom();
     }
     this.errorsEl.empty();

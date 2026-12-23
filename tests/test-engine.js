@@ -498,7 +498,8 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
 // the preview is shielded from theme rules like `svg * { rx: 0 }` (LaTeX theme)
 {
   const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'styles.css'), 'utf8');
-  check('preview SVG ignores theme rules', /\.fs-paper svg \* \{ all: revert-layer; \}/.test(css));
+  const panel = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'panel.js'), 'utf8');
+  check('preview SVG ignores theme rules', /this\.canvas = .*attachShadow/.test(panel) && /this\.canvas\.replaceChildren\(svg\)/.test(panel));
   check('reference code sets its own colours', /\.fs-help code \{[^}]*color: var\(--text-normal\)[^}]*background-color/.test(css));
 }
 

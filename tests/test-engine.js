@@ -724,6 +724,21 @@ for (const src of ['array\n  1@constructor 2\n  shade: 1 constructor', 'graph\n 
   check(`pick: all shapes of all examples (${count} edits)`, count > 1000 && !bad.length, `${bad.length}\n${[...new Set(bad)].slice(0, 14).join('\n')}`);
 }
 
+// half-typed numbers must not break the drawing
+for (const src of ['graph\n  a (0,1)\n  b (2,.)\n  a -- b', 'graph\n  a (0,..5)\n  b (1,0)\n  a -- b', 'sets layout=manual\n  A (0,0)\n  B (.,1)', 'graph\n  a at=(.,.)\n  b\n  a -- b', 'plot x=0..5 y=0..5\n  points: (1,.) (2,2)\n  xticks: . 1']) {
+  const r = R(src);
+  check(`half-typed number: ${src.split('\n')[1].trim()}`, r.width > 0 && r.height > 0 && !/NaN/.test(r.svg), `${r.width}x${r.height}`);
+}
+check('numbers like .5 and 2. are fine in a point', !R('graph\n  a (.5,2.)\n  b (-.5,0)\n  a -- b').errors.length);
+
+// shading with many sets: 2^n regions are possible, few exist
+{
+  const names = Array.from({ length: 40 }, (_, k) => `S${k}`);
+  const started = Date.now();
+  const r = R(`sets layout=manual\n${names.map((s, k) => `  ${s} (${k % 8},${Math.floor(k / 8)})`).join('\n')}\n  shade: S0&S1 gray`);
+  check('sets: shading among 40 sets', Date.now() - started < 1500 && !r.errors.length && (r.svg.match(/<mask /g) || []).length >= 1, `${Date.now() - started} ms ${JSON.stringify(r.errors)}`);
+}
+
 // earlier drafts
 {
   const { withDraft } = api;

@@ -302,9 +302,9 @@ function parseCellRef(text) {
   return rows && cols ? { rows, cols } : null;
 }
 
-/** "(x,y)" → [x, y] */
+/** "(x,y)" → [x, y]; null for half-typed numbers such as "(2,.)" */
 function parsePoint(text) {
-  const m = String(text).match(/^\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)$/);
+  const m = String(text).match(/^\(\s*(-?(?:\d+\.?\d*|\.\d+))\s*,\s*(-?(?:\d+\.?\d*|\.\d+))\s*\)$/);
   return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
 }
 

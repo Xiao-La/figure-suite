@@ -254,7 +254,7 @@ function layoutPlot(block, ctx, errors) {
     } else if (d.name === 'xticks' || d.name === 'yticks') {
       const list = [];
       for (const t of tokenize(d.rest)) {
-        const mm = t.text.match(/^(-?[\d.]+(?:e[+-]?\d+)?)(?::(.*))?$/i);
+        const mm = t.text.match(/^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?::(.*))?$/i);
         if (!mm) { errors.push({ line: d.line, msg: `${d.name}: "${t.text}" is not a number (write 3 or 3:n_0)`, warn: true }); continue; }
         list.push({ v: parseFloat(mm[1]), label: mm[2] != null ? mm[2] : null });
       }

@@ -175,7 +175,14 @@ function layoutSets(block, ctx, errors) {
     return { x: gx(bi % G), y: gy(Math.floor(bi / G)), depth: (best * (bx2 - bx1)) / G };
   };
 
-  // shaded regions: each satisfying atom (inside I, outside O) via clip paths + mask
+  // shaded regions: each satisfying atom (inside I, outside O) via clip paths + mask.
+  // Only atoms this drawing has: there are 2^n possible ones.
+  const atoms = new Map();
+  for (const g of grid) {
+    const key = ids.map((id) => (g[id] ? 1 : 0)).reverse().join('');
+    if (!atoms.has(key)) atoms.set(key, g);
+  }
+  const present = [...atoms.keys()].sort().map((key) => atoms.get(key));
   const regions = [];
   for (const d of block.directives.filter((q) => q.name === 'shade')) {
     const toks = tokenize(d.rest).map((t) => t.text);
@@ -183,11 +190,8 @@ function layoutSets(block, ctx, errors) {
     let pred;
     try { pred = compileSetFormula(toks.join(''), ids); } catch (err) { errors.push({ line: d.line, msg: `shade: ${err.message}` }); continue; }
     let any = false;
-    for (let mask = 0; mask < 1 << n; mask++) {
-      const m = Object.fromEntries(ids.map((id, k) => [id, !!(mask & (1 << k))]));
+    for (const m of present) {
       if (!pred(m)) continue;
-      // skip atoms that do not exist in this drawing
-      if (!grid.some((g) => ids.every((id) => g[id] === m[id]))) continue;
       any = true;
       regions.push({ inSets: shapes.filter((q) => m[q.id]), outSets: shapes.filter((q) => !m[q.id]), fill: colorOf(color).fill });
     }

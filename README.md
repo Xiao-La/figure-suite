@@ -2,6 +2,10 @@
 
 Draw figures for algorithms, data structures and theoretical computer science from a few lines of text: arrays and DP tables, trees, graphs and automata, linked lists and hash tables, function plots, Venn diagrams, message sequences and timelines, in the clean style of textbooks such as *Introduction to Algorithms* (CLRS). Edit the text in a panel with a live preview, then insert the figure into your note as PNG or SVG. The source is stored inside the image, so you can reopen and change the figure at any time.
 
+**Type a few lines, get a textbook figure. No TikZ needed.**
+
+![Typing an array and a tree as short text: the figure is drawn as you type, then inserted into the note](docs/demo.gif)
+
 [中文说明](README.zh-CN.md)
 
 The interface follows Obsidian's language: English, or Chinese when Obsidian runs in Chinese.

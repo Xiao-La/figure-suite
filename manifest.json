@@ -1,7 +1,7 @@
 {
   "id": "figure-suite",
   "name": "Figure Suite",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "minAppVersion": "1.5.7",
   "description": "Draw figures for algorithms, data structures and theoretical computer science from short text, without TikZ: arrays, binary trees, graphs, automata, linked lists, plots, Venn and sequence diagrams. Insert them as editable PNG or SVG.",
   "author": "xiao-la",
